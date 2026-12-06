@@ -12,6 +12,22 @@
                 <Setter Property="Visibility" Value="Visible" />
                 <Style.Triggers><DataTrigger Binding="{Binding IsApiMode}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers>
             </Style>
+            <BooleanToVisibilityConverter x:Key="ShowWhenTrue" />
+            <Style x:Key="CommunityWebOnly" TargetType="FrameworkElement" BasedOn="{StaticResource WebOnly}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsProfessional}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="ExceptProfessionalWeb" TargetType="FrameworkElement">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsProfessionalWeb}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="CommunityOnly" TargetType="FrameworkElement">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsProfessional}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </Window.Resources>
     <Grid Background="{DynamicResource WindowBackground}">
@@ -30,7 +46,7 @@
                     <TextBlock Text="診断対象の整理" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="12,16,12,0">
-                    <TextBlock Text="BURP COMMUNITY" FontSize="11" Foreground="{DynamicResource TextSecondary}" />
+                    <TextBlock Text="{Binding Project.BurpEdition, StringFormat='Burp {0}'}" FontSize="12" Foreground="{DynamicResource TextSecondary}" />
                     <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold" Margin="0,6,0,0" />
                 </StackPanel>
                 <ListBox x:Name="Navigation" BorderThickness="0" Background="Transparent" Margin="0" Padding="0" SelectedIndex="0" SelectionChanged="Navigation_SelectionChanged" AutomationProperties.Name="画面の切り替え">
@@ -73,10 +89,15 @@
             <TabControl x:Name="Workspace" Grid.Row="2" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource TextPrimary}" SelectedIndex="0" KeyboardNavigation.TabNavigation="Local">
                 <TabControl.Template>
                     <ControlTemplate TargetType="TabControl">
-                        <ContentPresenter ContentSource="SelectedContent" />
+                        <!-- The hidden header panel and the standard part name let screen readers and UI automation
+                             reach the selected page; navigation stays in the side list. -->
+                        <Grid>
+                            <TabPanel IsItemsHost="True" Visibility="Collapsed" />
+                            <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" />
+                        </Grid>
                     </ControlTemplate>
                 </TabControl.Template>
-                <TabItem Header="案件設定" Tag="対象範囲と参照基準を設定して、探索の準備をします。">
+                <TabItem Header="案件設定" Tag="利用するBurpのエディション、対象範囲、参照基準を設定します。">
                     <DockPanel>
                         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                             <Button Content="新しい案件" Command="{Binding NewProjectCommand}" />
@@ -96,21 +117,35 @@
                                 </GroupBox>
                                 <GroupBox Header="基本情報" Margin="0,0,0,16">
                                     <StackPanel>
+                                        <TextBlock Text="Burp Suiteのエディション" />
+                                        <ListBox SelectedIndex="{Binding BurpEditionIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="100" Margin="0,4,0,12" AutomationProperties.Name="Burp Suiteのエディション">
+                                            <ListBoxItem Content="Community Edition" />
+                                            <ListBoxItem Content="Professional" />
+                                        </ListBox>
                                         <TextBlock Text="入力モード" />
                                         <ListBox SelectedIndex="{Binding ProjectModeIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="100" Margin="0,4,0,12" AutomationProperties.Name="入力モード">
-                                            <ListBoxItem Content="Web探索（クローリング）" />
+                                            <ListBoxItem>
+                                                <TextBlock>
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Text" Value="Web探索（クローリング）" />
+                                                            <Style.Triggers><DataTrigger Binding="{Binding IsProfessional}" Value="True"><Setter Property="Text" Value="Web通信ファイルの取込" /></DataTrigger></Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </ListBoxItem>
                                             <ListBoxItem Content="APIドキュメント（リクエスト生成）" />
                                         </ListBox>
                                         <TextBlock Text="案件名" />
                                         <TextBox Text="{Binding Project.Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="案件名" />
-                                        <StackPanel Style="{StaticResource WebOnly}">
+                                        <StackPanel Style="{StaticResource CommunityWebOnly}">
                                             <TextBlock Text="開始URL" />
                                             <TextBox Text="{Binding Project.StartUrl, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="開始URL" />
                                         </StackPanel>
                                         <TextBlock Style="{StaticResource Hint}" Text="Originは「https://example.com」のように、スキーム・ホスト・ポートで指定します。パスは含めません。" />
                                         <TextBlock Text="診断を許可されたOrigin（1行1件）" />
                                         <TextBox Text="{Binding Project.AllowedOrigins, UpdateSourceTrigger=PropertyChanged}" Height="86" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="診断を許可されたOrigin" />
-                                        <StackPanel Style="{StaticResource WebOnly}">
+                                        <StackPanel Style="{StaticResource CommunityWebOnly}">
                                             <TextBlock Text="表示・認証に必要だが診断対象外のOrigin" />
                                             <TextBox Text="{Binding Project.SupportingOrigins, UpdateSourceTrigger=PropertyChanged}" Height="70" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="診断対象外のOrigin" />
                                         </StackPanel>
@@ -132,18 +167,59 @@
                                         <TextBlock Style="{StaticResource Hint}" Text="CLIのインストールとログインが必要です。生成件数には通信上限、生成時間には実行時間上限を使用します。生成し直すと下書き一覧が置き換わります。" />
                                     </StackPanel>
                                 </GroupBox>
+                                <GroupBox Header="AIとClaudeモデル" Margin="0,0,0,16">
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource Hint}" Text="ClaudeはClaude Code CLIで実行します。claude auth loginでログインするか、環境変数ANTHROPIC_API_KEYを設定してからScopePilotを起動してください。キーはScopePilotに保存しません。選択は案件に保存され、次回の実行から使われます。effortを指定すると、CLIの補助処理も含めて選んだモデルとeffortで実行します。" />
+                                        <Border Background="{DynamicResource InfoBackground}" BorderBrush="{DynamicResource InfoBorder}" BorderThickness="1" Padding="10" CornerRadius="4" Margin="0,0,0,8">
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right" Content="Claude接続を確認" Command="{Binding CheckClaudeCommand}" />
+                                                <TextBlock Text="{Binding ClaudeStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.Name="Claudeの接続状態" />
+                                            </DockPanel>
+                                        </Border>
+                                        <StackPanel Style="{StaticResource ApiOnly}">
+                                            <TextBlock Text="リクエスト推定に使うClaudeモデル（「文書を読み取るAI」でClaude Code CLIを選んだとき）" TextWrapping="Wrap" />
+                                            <ListBox ItemsSource="{Binding ClaudeModelOptions}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding RequestEstimationModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,8" AutomationProperties.Name="リクエスト推定のClaudeモデル" />
+                                            <TextBlock Text="リクエスト推定でClaudeが考える深さ（effort）" TextWrapping="Wrap" />
+                                            <ListBox ItemsSource="{Binding ClaudeEffortOptions}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding RequestEstimationEffort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,8" AutomationProperties.Name="リクエスト推定のClaude effort" />
+                                        </StackPanel>
+                                        <StackPanel Style="{StaticResource CommunityWebOnly}">
+                                            <TextBlock Text="クローリングで代表パターンを確認するAI" />
+                                            <ListBox SelectedIndex="{Binding ExplorationProviderIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,8" AutomationProperties.Name="クローリングのAI">
+                                                <ListBoxItem Content="Codex CLI" /><ListBoxItem Content="Claude Code CLI" />
+                                            </ListBox>
+                                            <TextBlock Text="クローリングに使うClaudeモデル（Claude Code CLIを選んだとき）" TextWrapping="Wrap" />
+                                            <ListBox ItemsSource="{Binding ClaudeModelOptions}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding ExplorationModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,8" AutomationProperties.Name="クローリングのClaudeモデル" />
+                                            <TextBlock Text="クローリングでClaudeが考える深さ（effort）" TextWrapping="Wrap" />
+                                            <ListBox ItemsSource="{Binding ClaudeEffortOptions}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding ExplorationEffort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,8" AutomationProperties.Name="クローリングのClaude effort" />
+                                            <TextBlock Style="{StaticResource Hint}" Text="高速GETクローラは従来どおりAIを使いません。ClaudeにもCodexと同じPlaywright MCPとBurp MCP（履歴の参照だけ）を渡します。" />
+                                        </StackPanel>
+                                        <StackPanel Style="{StaticResource WebOnly}">
+                                            <TextBlock Text="ガイドライン適合推定" />
+                                            <ListBox SelectedIndex="{Binding GuidelineAssessmentIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,8" AutomationProperties.Name="ガイドライン適合推定の方式">
+                                                <ListBoxItem Content="ルールによる分類（AIを使わない）" /><ListBoxItem Content="ルールによる分類の後にClaudeで推定" />
+                                            </ListBox>
+                                            <TextBlock Text="ガイドライン適合推定に使うClaudeモデル" />
+                                            <ListBox ItemsSource="{Binding ClaudeModelOptions}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding GuidelineModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,8" AutomationProperties.Name="ガイドライン適合推定のClaudeモデル" />
+                                            <TextBlock Text="ガイドライン適合推定でClaudeが考える深さ（effort）" TextWrapping="Wrap" />
+                                            <ListBox ItemsSource="{Binding ClaudeEffortOptions}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding GuidelineEffort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,8" AutomationProperties.Name="ガイドライン適合推定のClaude effort" />
+                                            <TextBlock Style="{StaticResource Hint}" Text="候補レビューの［候補を再生成］で実行します。Claudeには観測済みの通信の要約だけを渡し、対象へは通信しません。採用・除外キャッシュ済みや確認済みの候補の採否は変えません。" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </GroupBox>
                                 <GroupBox Header="アカウントと操作制限" Margin="0,0,0,16">
                                     <StackPanel>
-                                        <TextBlock Text="認証ロール（1行1件）" />
-                                        <TextBox Text="{Binding Project.Roles, UpdateSourceTrigger=PropertyChanged}" Height="70" AcceptsReturn="True" TextChanged="RolesTextBox_TextChanged" AutomationProperties.Name="認証ロール" />
-                                        <TextBlock Text="今回探索するロール" Margin="0,8,0,0" />
-                                        <ListBox ItemsSource="{Binding RoleOptions}" SelectedItem="{Binding Project.ActiveRole, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="64" />
-                                        <TextBlock Text="{Binding RoleHelpText}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,8" />
+                                        <StackPanel Style="{StaticResource ExceptProfessionalWeb}">
+                                            <TextBlock Text="認証ロール（1行1件）" />
+                                            <TextBox Text="{Binding Project.Roles, UpdateSourceTrigger=PropertyChanged}" Height="70" AcceptsReturn="True" TextChanged="RolesTextBox_TextChanged" AutomationProperties.Name="認証ロール" />
+                                            <TextBlock Text="今回使用するロール" Margin="0,8,0,0" />
+                                            <ListBox ItemsSource="{Binding RoleOptions}" SelectedItem="{Binding Project.ActiveRole, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="64" />
+                                            <TextBlock Text="{Binding RoleHelpText}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,8" />
+                                        </StackPanel>
                                         <TextBlock Text="自動実行しない操作（1行1件）" />
                                         <TextBox Text="{Binding Project.ForbiddenActions, UpdateSourceTrigger=PropertyChanged}" Height="120" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="自動実行しない操作" />
                                     </StackPanel>
                                 </GroupBox>
-                                <GroupBox Header="探索条件" Margin="0,0,0,16">
+                                <GroupBox Header="実行上限" Margin="0,0,0,16" Style="{StaticResource ExceptProfessionalWeb}">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition />
@@ -162,9 +238,10 @@
                                         <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Project.MaxRequests}" AutomationProperties.Name="最大通信数" />
                                     </Grid>
                                 </GroupBox>
-                                <GroupBox Header="参照するガイドライン" Margin="0,0,0,16" Style="{StaticResource WebOnly}">
+                                <GroupBox Header="参照するガイドライン" Margin="0,0,0,16">
                                     <StackPanel>
-                                        <TextBlock Text="チェックを外した資料は、候補選定・根拠表示・Codexへのコンテキストに使用しません。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,8" />
+                                        <TextBlock Style="{StaticResource WebOnly}" Text="選択した資料を、診断候補の選定と根拠の表示に使用します。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,8" />
+                                        <TextBlock Style="{StaticResource ApiOnly}" Text="次回のリクエスト生成に使う資料を選びます。各下書きの詳細で、仕様書の出典と適用した基準を確認できます。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,8" />
                                         <CheckBox IsChecked="{Binding Project.Guidelines.WebAppPentestGuidelines, Mode=TwoWay}" Click="GuidelineCheckBox_Click" Margin="0,3">
                                             <TextBlock Text="Webアプリケーション脆弱性診断ガイドライン 第1.2版" TextWrapping="Wrap" />
                                         </CheckBox>
@@ -204,15 +281,20 @@
                         <Border Background="{DynamicResource InfoBackground}" BorderBrush="{DynamicResource InfoBorder}" BorderThickness="1" Padding="14" CornerRadius="4">
                             <TextBlock TextWrapping="Wrap" Text="{Binding RunModeDescription}" />
                         </Border>
-                        <WrapPanel Grid.Row="1" Margin="0,12,0,12">
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,12" Style="{StaticResource ExceptProfessionalWeb}">
                             <Button Content="{Binding StartActionText}" Command="{Binding StartExplorationCommand}" Style="{StaticResource PrimaryActionButton}" />
                             <Button Content="停止" Command="{Binding StopExplorationCommand}" />
                             <Button Content="生成結果を確認 →" Tag="{Binding ReviewPageTag}" Click="Navigate_Click" />
                             <Button Content="環境チェック" Command="{Binding CheckEnvironmentCommand}" />
-                            <Button Content="MCP接続を設定" Command="{Binding SetupMcpCommand}" />
-                            <Button Content="探索パッケージを生成" Command="{Binding BuildExplorationPackageCommand}" ToolTip="外部実行・調査用に設定ファイルだけを作成します。" />
+                            <StackPanel Style="{StaticResource CommunityWebOnly}"><Button Content="MCP接続を設定" Command="{Binding SetupMcpCommand}" /></StackPanel>
+                            <Button Content="実行パッケージを生成" Command="{Binding BuildExplorationPackageCommand}" ToolTip="実行に使用する設定ファイルを作成します。" />
                         </WrapPanel>
-                        <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" Padding="10" Margin="0,0,0,10" CornerRadius="4">
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,12" Visibility="{Binding IsProfessionalWeb, Converter={StaticResource ShowWhenTrue}}">
+                            <Button Content="通信ファイルを取り込む" Click="Import_Click" Style="{StaticResource PrimaryActionButton}" />
+                            <Button Content="観測した通信を確認" Tag="2" Click="Navigate_Click" />
+                            <Button Content="候補レビューへ進む →" Tag="3" Click="Navigate_Click" />
+                        </WrapPanel>
+                        <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" Padding="10" Margin="0,0,0,10" CornerRadius="4" Style="{StaticResource ExceptProfessionalWeb}">
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
@@ -231,7 +313,7 @@
                         </Border>
                         <Border Grid.Row="3" Background="{DynamicResource WarningBackground}" BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1" Padding="10" Margin="0,0,0,10" CornerRadius="4">
                             <Border.Style>
-                                <Style TargetType="Border">
+                                <Style TargetType="Border" BasedOn="{StaticResource CommunityWebOnly}">
                                     <Setter Property="Visibility" Value="Visible" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding InterventionText}" Value="">
@@ -295,7 +377,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <TextBlock Text="まだ通信がありません。探索を開始するか、HAR・JSONL・URL一覧を取り込んでください。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" TextAlignment="Center" />
+                            <TextBlock Text="まだ通信がありません。［通信ファイルを取り込む］から記録を追加できます。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" TextAlignment="Center" />
                         </Border>
                     </Grid>
                 </TabItem>
@@ -379,7 +461,16 @@
                                 <DataGridTemplateColumn Header="代表URL" Width="*" IsReadOnly="True" MinWidth="260">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Button Content="{Binding Representative.Url}" Tag="{Binding Representative.Url}" Click="CandidateUrl_Click" HorizontalAlignment="Left" Padding="2,0" Margin="0" MinWidth="0" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Link}" Cursor="Hand" ToolTip="既定のブラウザで開く" />
+                                            <Grid>
+                                                <Button x:Name="OpenCandidateUrl" Content="{Binding Representative.Url}" Tag="{Binding Representative.Url}" Click="CandidateUrl_Click" HorizontalAlignment="Left" Padding="2,0" Margin="0" MinWidth="0" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Link}" Cursor="Hand" ToolTip="既定のブラウザで開く" />
+                                                <TextBlock x:Name="CandidateUrlText" Text="{Binding Representative.Url}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Representative.Url}" VerticalAlignment="Center" Visibility="Collapsed" />
+                                            </Grid>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.IsProfessional, RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="True">
+                                                    <Setter Property="Visibility" TargetName="OpenCandidateUrl" Value="Collapsed" />
+                                                    <Setter Property="Visibility" TargetName="CandidateUrlText" Value="Visible" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -408,7 +499,7 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </GroupBox>
-                        <TextBlock Grid.Row="4" Margin="0,8,0,0" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Text="採用・除外は自動保存されます。除外したパターンは次回のAI確認から外れ、新規パターンと採用済み候補は対象に残ります。" />
+                        <TextBlock Grid.Row="4" Margin="0,8,0,0" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Text="採用・除外は案件に自動保存されます。［Burpへ引き渡し］から採用した候補を出力できます。" />
                         <GridSplitter Grid.Row="2" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" VerticalAlignment="Center" AutomationProperties.Name="一覧と詳細の高さを調整" />
                         <Border Grid.Row="1">
                             <Border.Style>
@@ -421,7 +512,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <TextBlock Text="表示する候補がありません。検索条件を変えるか、探索で通信を収集してください。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" TextAlignment="Center" />
+                            <TextBlock Text="表示する候補がありません。検索条件と、案件へ取り込んだ通信を確認してください。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" TextAlignment="Center" />
                         </Border>
                     </Grid>
                 </TabItem>
@@ -459,10 +550,28 @@
                             </ScrollViewer>
                         </GroupBox>
                         <GridSplitter Grid.Row="2" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" VerticalAlignment="Center" AutomationProperties.Name="一覧と詳細の高さを調整" />
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="案件レポートを出力" Command="{Binding ExportFindingsCommand}" Style="{StaticResource PrimaryActionButton}" />
-                            <TextBlock Text="{Binding FindingSummary}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12" TextWrapping="Wrap" />
-                        </DockPanel>
+                        <StackPanel>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="案件レポートを出力" Command="{Binding ExportFindingsCommand}" Style="{StaticResource PrimaryActionButton}" />
+                                <Button DockPanel.Dock="Right" Content="Burp所見XMLを取り込む" Click="ImportBurpIssues_Click" Margin="0,0,8,0"
+                                        Visibility="{Binding IsProfessional, Converter={StaticResource ShowWhenTrue}}" ToolTip="許可Origin内の所見を取り込みます。許可Origin外の所見は除外し、件数と一覧を表示します。" />
+                                <TextBlock Text="{Binding FindingSummary}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12" TextWrapping="Wrap" />
+                            </DockPanel>
+                            <Border Background="{DynamicResource WarningBackground}" BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1" Padding="10" Margin="0,0,0,10" CornerRadius="4">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding BurpIssueImportNotice}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
+                                    <TextBlock Text="{Binding BurpIssueImportNotice}" TextWrapping="Wrap" AutomationProperties.Name="除外したBurp所見" />
+                                </ScrollViewer>
+                            </Border>
+                        </StackPanel>
                         <Border Grid.Row="1">
                             <Border.Style>
                                 <Style TargetType="Border" BasedOn="{StaticResource EmptyState}">
@@ -474,7 +583,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <TextBlock Text="まだ所見がありません。探索後、AIが出力した観測結果がここに表示されます。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" TextAlignment="Center" />
+                            <TextBlock Text="この案件に保存された診断所見はありません。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" TextAlignment="Center" />
                         </Border>
                     </Grid>
                 </TabItem>
@@ -545,7 +654,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <TextBlock Text="探索の実行履歴はまだありません。探索を開始すると結果が記録されます。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" TextAlignment="Center" />
+                            <TextBlock Text="この案件にはWeb探索・API生成の実行履歴がありません。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" TextAlignment="Center" />
                         </Border>
                     </Grid>
                 </TabItem>
@@ -562,12 +671,12 @@
                         </Border>
                         <WrapPanel Grid.Row="1" Margin="0,12,0,8">
                             <Button Content="{Binding BurpExportActionText}" Command="{Binding ExportBurpScopeCommand}" Style="{StaticResource PrimaryActionButton}" />
-                            <Button Content="次をコピー" Command="{Binding CopyNextBurpRegexCommand}" />
+                            <StackPanel Style="{StaticResource CommunityWebOnly}"><Button Content="次をコピー" Command="{Binding CopyNextBurpRegexCommand}" /></StackPanel>
                             <Button Content="出力フォルダーを開く" Command="{Binding OpenBurpExportFolderCommand}" />
                         </WrapPanel>
                         <GroupBox Grid.Row="2" Header="{Binding BurpListHeader}">
                           <Grid>
-                           <Grid Style="{StaticResource WebOnly}">
+                           <Grid Style="{StaticResource CommunityWebOnly}">
                             <ListBox ItemsSource="{Binding BurpScopeRegexes}" SelectedItem="{Binding SelectedBurpScopeRegex}" FontFamily="Consolas" HorizontalContentAlignment="Stretch">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
@@ -576,9 +685,15 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
                            </Grid>
+                           <StackPanel Visibility="{Binding IsProfessionalWeb, Converter={StaticResource ShowWhenTrue}}">
+                               <TextBlock Text="{Binding CandidateSummary}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                               <TextBlock Text="Scope設定は burp-professional-scope.json、採用した候補の作業表は professional-checklist.tsv に出力されます。パスの数値・UUIDなど値が入れ替わる区切りは1区切りだけに広げ、同じURL構造の類似URLも範囲に入れます。広げた区切りは作業表とREADME.txtに記録します。" TextWrapping="Wrap" Margin="0,12" />
+                               <Button Content="候補レビューへ戻る" Tag="3" Click="Navigate_Click" HorizontalAlignment="Left" />
+                           </StackPanel>
                            <StackPanel Style="{StaticResource ApiOnly}">
                                <TextBlock Text="{Binding ApiRequestSummary}" FontWeight="SemiBold" />
-                               <TextBlock Text="採用した下書きは、個別のHTTPテキストと出典付きJSON・診断作業表として保存されます。出力後に［出力フォルダーを開く］でrequestsフォルダーを確認してください。" TextWrapping="Wrap" Margin="0,12" />
+                               <TextBlock Text="採用した下書きは、個別のHTTPテキストと出典付きJSON・診断作業表として保存されます。" TextWrapping="Wrap" Margin="0,12" />
+                               <TextBlock Visibility="{Binding IsProfessional, Converter={StaticResource ShowWhenTrue}}" Text="Professional用のScope設定は burp-professional-scope.json に保存されます。URLの仮値（ORDER_ID、&lt;TOKEN&gt; など）や数値・UUIDの区切りは1区切りだけに広げるため、実際の値に置き換えた要求も範囲に入ります。" TextWrapping="Wrap" Margin="0,0,0,12" />
                                <Button Content="APIリクエストを確認 →" Tag="8" Click="Navigate_Click" HorizontalAlignment="Left" />
                            </StackPanel>
                           </Grid>
@@ -586,8 +701,13 @@
                         <Border Grid.Row="3" Background="{DynamicResource WarningBackground}" BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1" Padding="12" CornerRadius="4">
                             <StackPanel>
                                 <TextBlock Text="{Binding BurpHandoffStatus}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                                <StackPanel Style="{StaticResource WebOnly}"><TextBlock Text="登録手順: BurpのTarget &gt; Scopeを開き、Include in scopeで追加します。コピーした値をURL regexへ貼り付け、Protocol・Host・Portが案件の許可Originと一致することを確認します。出力フォルダーには全候補の正規表現、代表URL、JSON証跡、TSV形式の診断作業表も保存されます。" TextWrapping="Wrap" Margin="0,6,0,0" /></StackPanel>
-                                <StackPanel Style="{StaticResource ApiOnly}"><TextBlock Text="APIモード: ［APIリクエスト］で採用した下書きを、個別の.http、JSON、TSVで出力します。.httpの全文をRepeaterへ貼り付け、接続先のTLS・Host・Portと認証情報・仮値を確認してください。選択した下書きは画面から直接コピーできます。" TextWrapping="Wrap" Margin="0,6,0,0" /></StackPanel>
+                                <StackPanel Style="{StaticResource CommunityWebOnly}"><TextBlock Text="BurpのTarget &gt; Scopeを開き、Include in scopeで追加します。コピーした値をURL regexへ貼り付け、Protocol・Host・Portが案件の許可Originと一致することを確認します。" TextWrapping="Wrap" Margin="0,6,0,0" /></StackPanel>
+                                <TextBlock Visibility="{Binding IsProfessionalWeb, Converter={StaticResource ShowWhenTrue}}" Text="［出力フォルダーを開く］で引き渡し手順を確認し、Professional側で対象範囲を設定してください。" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                <StackPanel Style="{StaticResource ApiOnly}" Margin="0,6,0,0">
+                                    <TextBlock Style="{StaticResource CommunityOnly}" Text="requestsフォルダーで採用済みの.httpを開き、Burp Repeaterへ貼り付けます。" TextWrapping="Wrap" />
+                                    <TextBlock Visibility="{Binding IsProfessional, Converter={StaticResource ShowWhenTrue}}" Text="Burp Repeaterのタブ右の ＋ → New HTTP tab で新しいタブを開き、Rawエディターで右クリック → Paste text from file で requests 内の .http を読み込みます。新しいプロジェクトでタブがない場合は、先に要求を1件 Send to Repeater してください。まとめて取り込む方法は README.txt を参照してください。" TextWrapping="Wrap" />
+                                    <TextBlock Text="送信前に接続先のTLS・Host・Portと認証情報・仮値を確認してください。" TextWrapping="Wrap" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -635,7 +755,7 @@
                         </Grid.RowDefinitions>
                         <DockPanel Margin="0,0,0,8">
                             <WrapPanel DockPanel.Dock="Right">
-                                <Button Content="選択したHTTPをコピー" Command="{Binding CopyApiRequestCommand}" />
+                                <StackPanel Style="{StaticResource CommunityOnly}"><Button Content="選択したHTTPをコピー" Command="{Binding CopyApiRequestCommand}" /></StackPanel>
                                 <Button Content="編集を保存" Click="SaveApiRequest_Click" Style="{StaticResource EditableButton}" />
                                 <Button Content="Burpへ引き渡し →" Tag="6" Click="Navigate_Click" />
                             </WrapPanel>

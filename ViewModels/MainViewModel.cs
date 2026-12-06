@@ -10,16 +10,20 @@ namespace ScopePilot.ViewModels;
 
 public sealed class MainViewModel : ObservableObject
 {
-    private readonly ProjectStore _store = new();
+    private readonly ProjectStore _store;
+    private readonly Func<Task<ClaudeAuthStatus>> _claudeProbe;
     private readonly RequestImporter _importer = new();
     private readonly CandidateSelector _selector = new();
     private readonly EnvironmentProbe _environment = new();
     private readonly ExplorationPackageBuilder _packageBuilder = new();
     private readonly McpSetupService _mcpSetup = new();
     private readonly CodexExplorationRunner _runner = new();
+    private readonly ClaudeExplorationRunner _claudeRunner = new();
+    private readonly ClaudeGuidelineAssessor _guidelineAssessor = new();
     private readonly FastCrawlerRunner _fastCrawler = new();
     private readonly AiInputBuilder _aiInputBuilder = new();
     private readonly BurpScopeExportService _burpScopeExport = new();
+    private readonly BurpProfessionalExportService _professionalExport = new();
     private readonly CodexFindingImporter _findingImporter = new();
     private readonly FindingReportService _findingReport = new();
     private readonly RunHistoryService _runHistoryService = new();
@@ -48,38 +52,48 @@ public sealed class MainViewModel : ObservableObject
     private int _nextBurpRegexIndex;
     private string _dataSummaryText = "保存データを確認しています。";
     private string? _lastBackupPath;
+    private string _claudeStatusText = "Claudeの接続状態は未確認です。［Claude接続を確認］で確認できます。";
+    private bool _claudeReady;
+    private string _burpIssueImportNotice = string.Empty;
+    private Task _aiSettingsSave = Task.CompletedTask;
 
-    public MainViewModel()
+    public MainViewModel() : this(new ProjectStore()) { }
+
+    internal MainViewModel(ProjectStore store, Func<Task<ClaudeAuthStatus>>? claudeProbe = null)
     {
+        _store = store;
+        _claudeProbe = claudeProbe ?? (() => ClaudeCli.GetStatusAsync());
         SaveCommand = new AsyncRelayCommand(SaveAsync);
-        NewProjectCommand = new AsyncRelayCommand(NewProjectAsync, () => !IsRunning);
-        LoadProjectCommand = new AsyncRelayCommand(LoadProjectAsync, () => !IsRunning && SelectedSavedProject is not null);
+        NewProjectCommand = new AsyncRelayCommand(() => WhileBusyAsync(NewProjectAsync), () => !IsRunning);
+        LoadProjectCommand = new AsyncRelayCommand(() => WhileBusyAsync(LoadProjectAsync), () => !IsRunning && SelectedSavedProject is not null);
         OpenRunFolderCommand = new RelayCommand(OpenSelectedRunFolder, () => SelectedRun is not null);
-        RetrySelectedRunCommand = new AsyncRelayCommand(RetrySelectedRunAsync, () => !IsRunning && SelectedRun is not null);
-        CheckEnvironmentCommand = new AsyncRelayCommand(CheckEnvironmentAsync);
-        SetupMcpCommand = new AsyncRelayCommand(SetupMcpAsync, () => !IsRunning && !IsApiMode);
-        BuildExplorationPackageCommand = new AsyncRelayCommand(BuildExplorationPackageAsync, () => !IsRunning);
-        StartExplorationCommand = new AsyncRelayCommand(StartExplorationAsync, () => !IsRunning);
-        StopExplorationCommand = new RelayCommand(StopExploration, () => IsRunning);
-        ResumeExplorationCommand = new RelayCommand(ResumeExploration, () => IsRunning && Project.Status == ProjectStatus.WaitingForHuman);
-        GenerateCandidatesCommand = new RelayCommand(GenerateCandidates);
+        RetrySelectedRunCommand = new AsyncRelayCommand(() => WhileBusyAsync(RetrySelectedRunAsync),
+            () => !IsRunning && SelectedRun is not null && (!IsProfessional || SelectedRun.Mode == InputMode.ApiDocument));
+        CheckEnvironmentCommand = new AsyncRelayCommand(() => WhileBusyAsync(CheckEnvironmentAsync), () => !IsRunning && !IsProfessionalWeb);
+        SetupMcpCommand = new AsyncRelayCommand(() => WhileBusyAsync(SetupMcpAsync), () => !IsRunning && !IsProfessional && !IsApiMode);
+        BuildExplorationPackageCommand = new AsyncRelayCommand(() => WhileBusyAsync(BuildExplorationPackageAsync), () => !IsRunning && !IsProfessionalWeb);
+        StartExplorationCommand = new AsyncRelayCommand(() => WhileBusyAsync(StartExplorationAsync), () => !IsRunning && !IsProfessionalWeb);
+        StopExplorationCommand = new RelayCommand(StopExploration, () => IsRunning && _runCancellation is not null);
+        ResumeExplorationCommand = new RelayCommand(ResumeExploration, () => !IsProfessional && IsRunning && Project.Status == ProjectStatus.WaitingForHuman);
+        GenerateCandidatesCommand = new AsyncRelayCommand(() => WhileBusyAsync(RegenerateCandidatesAsync), () => !IsRunning);
+        CheckClaudeCommand = new AsyncRelayCommand(CheckClaudeAsync);
         ResetCandidateDecisionsCommand = new AsyncRelayCommand(ResetCandidateDecisionsAsync, () => !IsRunning);
         ShowAllCandidatesCommand = new RelayCommand(() => SetCandidateReviewFilter("すべて"));
         ShowSelectedCandidatesCommand = new RelayCommand(() => SetCandidateReviewFilter("採用"));
         ShowExcludedCandidatesCommand = new RelayCommand(() => SetCandidateReviewFilter("除外"));
         AdoptVisibleCandidatesCommand = new AsyncRelayCommand(() => SetVisibleCandidateDecisionAsync(true), () => !IsRunning && FilteredCandidates.Count > 0);
         ExcludeVisibleCandidatesCommand = new AsyncRelayCommand(() => SetVisibleCandidateDecisionAsync(false), () => !IsRunning && FilteredCandidates.Count > 0);
-        ExportBurpScopeCommand = new AsyncRelayCommand(ExportBurpScopeAsync, () => !IsRunning);
+        ExportBurpScopeCommand = new AsyncRelayCommand(() => WhileBusyAsync(ExportBurpScopeAsync), () => !IsRunning);
         OpenBurpExportFolderCommand = new RelayCommand(OpenBurpExportFolder, () => !string.IsNullOrWhiteSpace(LastBurpExportDirectory));
         CopyNextBurpRegexCommand = new RelayCommand(CopyNextBurpRegex, () => BurpScopeRegexes.Count > 0);
         ExportFindingsCommand = new AsyncRelayCommand(ExportFindingsAsync, () => !IsRunning);
         RefreshDataSummaryCommand = new AsyncRelayCommand(RefreshDataSummaryAsync);
         BackupProjectCommand = new AsyncRelayCommand(BackupProjectAsync, () => !IsRunning);
         OpenDataFolderCommand = new RelayCommand(() => OpenRunPath(_dataManagement.RootDirectory, "データフォルダー"));
-        CopyApiRequestCommand = new RelayCommand(CopyApiRequest, () => !IsRunning && SelectedApiRequest is not null);
+        CopyApiRequestCommand = new RelayCommand(CopyApiRequest, () => !IsRunning && !IsProfessional && SelectedApiRequest is not null);
     }
 
-    public EngagementProject Project { get => _project; private set { PrepareProject(value); if (SetProperty(ref _project, value)) RefreshSummary(); } }
+    public EngagementProject Project { get => _project; private set { PrepareProject(value); if (SetProperty(ref _project, value)) { RefreshSummary(); RaiseAiProperties(); } } }
     public ObservableCollection<string> Logs { get; } = [];
     public ObservableCollection<SavedProjectInfo> SavedProjects { get; } = [];
     public ObservableCollection<ExplorationRunSummary> RunHistory { get; } = [];
@@ -97,7 +111,8 @@ public sealed class MainViewModel : ObservableObject
     public AsyncRelayCommand StartExplorationCommand { get; }
     public RelayCommand StopExplorationCommand { get; }
     public RelayCommand ResumeExplorationCommand { get; }
-    public RelayCommand GenerateCandidatesCommand { get; }
+    public AsyncRelayCommand GenerateCandidatesCommand { get; }
+    public AsyncRelayCommand CheckClaudeCommand { get; }
     public AsyncRelayCommand ResetCandidateDecisionsCommand { get; }
     public RelayCommand ShowAllCandidatesCommand { get; }
     public RelayCommand ShowSelectedCandidatesCommand { get; }
@@ -113,6 +128,21 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand OpenDataFolderCommand { get; }
     public RelayCommand CopyApiRequestCommand { get; }
     public bool IsApiMode => Project.Mode == InputMode.ApiDocument;
+    public bool IsProfessional => Project.BurpEdition == BurpEdition.Professional;
+    public bool IsProfessionalWeb => IsProfessional && !IsApiMode;
+    public int BurpEditionIndex
+    {
+        get => (int)Project.BurpEdition;
+        set
+        {
+            if (IsRunning || value is not (0 or 1) || value == BurpEditionIndex) return;
+            Project.BurpEdition = (BurpEdition)value;
+            if (!IsApiMode && Project.Requests.Count > 0) GenerateCandidates(restoreSelectionFromCache: true);
+            ResetBurpHandoff();
+            RefreshModeProperties();
+            Log($"Burp Suite {Project.BurpEdition} を選択しました。");
+        }
+    }
     public int ProjectModeIndex
     {
         get => (int)Project.Mode;
@@ -120,34 +150,152 @@ public sealed class MainViewModel : ObservableObject
         {
             if (IsRunning || value is not (0 or 1) || (int)Project.Mode == value) return;
             Project.Mode = (InputMode)value;
+            if (!IsApiMode && Project.Requests.Count > 0) GenerateCandidates(restoreSelectionFromCache: true);
             ResetBurpHandoff();
             RefreshModeProperties();
-            Log(IsApiMode ? "APIドキュメントモードへ切り替えました。文書とAPIベースURLを設定してください。" : "Web探索モードへ切り替えました。");
+            Log(IsApiMode ? "APIドキュメントモードへ切り替えました。文書とAPIベースURLを設定してください。"
+                : IsProfessionalWeb ? "Web通信ファイルの取込へ切り替えました。" : "Web探索モードへ切り替えました。");
         }
     }
     public int ApiProviderIndex
     {
         get => (int)Project.ApiDocument.Provider;
-        set { if (!IsRunning && value is 0 or 1) { Project.ApiDocument.Provider = (DocumentAiProvider)value; RaisePropertyChanged(); } }
+        set
+        {
+            if (IsRunning || value is not (0 or 1) || value == ApiProviderIndex) return;
+            Project.ApiDocument.Provider = (DocumentAiProvider)value;
+            RaiseAiSettingsChanged($"リクエスト推定のAIを{Project.ApiDocument.Provider}にしました。");
+        }
+    }
+    public IReadOnlyList<ClaudeModelOption> ClaudeModelOptions => ClaudeModelCatalog.Models;
+    public IReadOnlyList<ClaudeEffortOption> ClaudeEffortOptions => ClaudeModelCatalog.Efforts;
+    public string RequestEstimationModel
+    {
+        get => ClaudeModelCatalog.Normalize(Project.Ai.RequestEstimationModel);
+        set => SetClaudeModel(value, Project.Ai.RequestEstimationModel, model => Project.Ai.RequestEstimationModel = model, "リクエスト推定");
+    }
+    public string RequestEstimationEffort
+    {
+        get => ClaudeModelCatalog.NormalizeEffort(Project.Ai.RequestEstimationEffort);
+        set => SetClaudeEffort(value, Project.Ai.RequestEstimationEffort, effort => Project.Ai.RequestEstimationEffort = effort, "リクエスト推定");
+    }
+    public int ExplorationProviderIndex
+    {
+        get => (int)Project.Ai.ExplorationProvider;
+        set
+        {
+            if (IsRunning || value is not (0 or 1) || value == ExplorationProviderIndex) return;
+            Project.Ai.ExplorationProvider = (DocumentAiProvider)value;
+            RaiseAiSettingsChanged($"クローリングのAI確認を{Project.Ai.ExplorationProvider}にしました。");
+        }
+    }
+    public string ExplorationModel
+    {
+        get => ClaudeModelCatalog.Normalize(Project.Ai.ExplorationModel);
+        set => SetClaudeModel(value, Project.Ai.ExplorationModel, model => Project.Ai.ExplorationModel = model, "クローリング");
+    }
+    public string ExplorationEffort
+    {
+        get => ClaudeModelCatalog.NormalizeEffort(Project.Ai.ExplorationEffort);
+        set => SetClaudeEffort(value, Project.Ai.ExplorationEffort, effort => Project.Ai.ExplorationEffort = effort, "クローリング");
+    }
+    public int GuidelineAssessmentIndex
+    {
+        get => (int)Project.Ai.GuidelineAssessment;
+        set
+        {
+            if (IsRunning || value is not (0 or 1) || value == GuidelineAssessmentIndex) return;
+            Project.Ai.GuidelineAssessment = (GuidelineAssessmentMode)value;
+            RaiseAiSettingsChanged(Project.Ai.GuidelineAssessment == GuidelineAssessmentMode.Claude
+                ? "ガイドライン適合推定にClaudeを使います。［候補を再生成］でルール分類の後にClaudeが推定します。"
+                : "ガイドライン適合推定をルールによる分類にしました。");
+        }
+    }
+    public string GuidelineModel
+    {
+        get => ClaudeModelCatalog.Normalize(Project.Ai.GuidelineModel);
+        set => SetClaudeModel(value, Project.Ai.GuidelineModel, model => Project.Ai.GuidelineModel = model, "ガイドライン適合推定");
+    }
+    public string GuidelineEffort
+    {
+        get => ClaudeModelCatalog.NormalizeEffort(Project.Ai.GuidelineEffort);
+        set => SetClaudeEffort(value, Project.Ai.GuidelineEffort, effort => Project.Ai.GuidelineEffort = effort, "ガイドライン適合推定");
+    }
+    public bool UsesClaude => Project.ApiDocument.Provider == DocumentAiProvider.Claude ||
+        Project.Ai.ExplorationProvider == DocumentAiProvider.Claude || Project.Ai.GuidelineAssessment == GuidelineAssessmentMode.Claude;
+    public string ClaudeStatusText { get => _claudeStatusText; private set => SetProperty(ref _claudeStatusText, value); }
+    public bool ClaudeReady { get => _claudeReady; private set => SetProperty(ref _claudeReady, value); }
+    public string ExplorationAiName => Project.Ai.ExplorationProvider == DocumentAiProvider.Claude ? "Claude" : "Codex";
+
+    private void SetClaudeModel(string? value, string current, Action<string> assign, string step)
+    {
+        if (IsRunning || !ClaudeModelCatalog.IsKnown(value) || value == ClaudeModelCatalog.Normalize(current)) return;
+        assign(value!);
+        RaiseAiSettingsChanged($"{step}のClaudeモデルを{ClaudeModelCatalog.Label(value)}にしました。");
+    }
+
+    private void SetClaudeEffort(string? value, string current, Action<string> assign, string step)
+    {
+        if (IsRunning || !ClaudeModelCatalog.IsKnownEffort(value) || ClaudeModelCatalog.NormalizeEffort(value) == ClaudeModelCatalog.NormalizeEffort(current)) return;
+        assign(ClaudeModelCatalog.NormalizeEffort(value));
+        RaiseAiSettingsChanged($"{step}のClaudeのeffortを{ClaudeModelCatalog.EffortLabel(value)}にしました。");
+    }
+
+    // Settings take effect on the next run; saving here keeps them when the app restarts.
+    private void RaiseAiSettingsChanged(string message)
+    {
+        RaiseAiProperties();
+        Log(message);
+        if (UsesClaude && !ClaudeReady) _ = CheckClaudeAsync();
+        _ = SaveAiSettingsAsync();
+    }
+
+    private void RaiseAiProperties()
+    {
+        foreach (var name in new[] { nameof(ApiProviderIndex), nameof(RequestEstimationModel), nameof(RequestEstimationEffort), nameof(ExplorationProviderIndex),
+            nameof(ExplorationModel), nameof(ExplorationEffort), nameof(GuidelineAssessmentIndex), nameof(GuidelineModel), nameof(GuidelineEffort), nameof(UsesClaude), nameof(ExplorationAiName), nameof(RoleHelpText) }) RaisePropertyChanged(name);
+    }
+
+    // Quick consecutive selections are saved one after another so writes never overlap.
+    private Task SaveAiSettingsAsync() => _aiSettingsSave = SaveAiSettingsAfterAsync(_aiSettingsSave);
+    internal Task AiSettingsSaved => _aiSettingsSave;
+
+    private async Task SaveAiSettingsAfterAsync(Task previous)
+    {
+        await previous;
+        try { await _store.SaveAsync(Project); }
+        catch (Exception ex) { Log($"AI設定を保存できませんでした: {ex.Message}"); }
+    }
+
+    private async Task CheckClaudeAsync()
+    {
+        var status = await _claudeProbe();
+        ClaudeReady = status.Ready;
+        ClaudeStatusText = status.Describe();
+        Log($"[{(status.Ready ? "OK" : "要設定")}] Claude: {status.Describe()}");
     }
     public string ApiDocumentName => string.IsNullOrWhiteSpace(Project.ApiDocument.FileName) ? "ドキュメント未選択" : $"{Project.ApiDocument.FileName}（{Project.ApiDocument.Content.Length:N0}文字）";
     public string StartActionText => IsApiMode ? "APIリクエストを生成" : "探索を開始";
-    public string ExecutionPageHeader => IsApiMode ? "APIリクエスト生成" : "探索";
-    public string ExecutionNavigationText => IsApiMode ? "2   API生成" : "2   探索";
-    public string ExecutionNextText => IsApiMode ? "API生成へ進む →" : "探索へ進む →";
+    public string ExecutionPageHeader => IsApiMode ? "APIリクエスト生成" : IsProfessionalWeb ? "通信ファイルの取込" : "探索";
+    public string ExecutionNavigationText => IsApiMode ? "2   API生成" : IsProfessionalWeb ? "2   通信取込" : "2   探索";
+    public string ExecutionNextText => IsApiMode ? "API生成へ進む →" : IsProfessionalWeb ? "通信取込へ進む →" : "探索へ進む →";
     public string RequestLimitLabel => IsApiMode ? "最大生成リクエスト数" : "最大通信数";
     public string ReviewPageTag => IsApiMode ? "8" : "3";
     public string ReviewNavigationText => IsApiMode ? "3   APIリクエスト" : "3   候補レビュー";
     public string RoleHelpText => IsApiMode ? "選択ロールを生成リクエストへ記録します。認証情報は下書きの置換値を確認して補完してください。"
-        : "未認証以外では、Codexがログイン画面を開いた後に手動操作を求めます。認証後は同じブラウザセッションで探索を続けます。";
+        : IsProfessionalWeb ? "通信に記録されたロールを使用します。ロールを含まないファイルでは認証状態は未確認です。"
+        : $"未認証以外では、{ExplorationAiName}がログイン画面を開いた後に手動操作を求めます。認証後は同じブラウザセッションで探索を続けます。";
     public string RunModeDescription => IsApiMode
         ? "読み込んだAPIドキュメントをAIで解釈し、未送信のリクエストを作成します。［APIリクエスト］で仮値と本文を確認・編集して採用してください。"
+        : IsProfessionalWeb ? "BurpのHTTP履歴で対象の通信を選び、Save itemsでXMLに保存します。そのファイルを取り込み、候補レビューで引き渡す通信を採用してください。"
         : "まず高速クローラで収集し、動的な代表パターンをAIで確認します。ログインなどの手動操作が必要になったら、ここに案内が表示されます。";
-    public string BurpExportActionText => IsApiMode ? "HTTPリクエストを出力" : "Scope出力を生成";
-    public string BurpListHeader => IsApiMode ? "Burp RepeaterへのHTTPリクエスト出力" : "登録用URL正規表現";
-    public string BurpPageDescription => IsApiMode ? "採用したAPIリクエストをHTTPテキストとして出力し、Burp Repeaterへ貼り付けます。"
+    public string BurpExportActionText => IsProfessional ? "Professional用ファイルを出力" : IsApiMode ? "HTTPリクエストを出力" : "Scope出力を生成";
+    public string BurpListHeader => IsProfessional ? "Professionalへの引き渡し" : IsApiMode ? "Burp RepeaterへのHTTPリクエスト出力" : "登録用URL正規表現";
+    public string BurpPageDescription => IsProfessional ? "採用した対象をファイルに出力します。担当者がBurp Suite Professionalで内容を確認し、診断の実施を判断します。"
+        : IsApiMode ? "採用したAPIリクエストをHTTPテキストとして出力し、Burp Repeaterへ貼り付けます。"
         : "採用した候補を出力し、Burp SuiteのScopeへ登録します。";
-    public string BurpModeDescription => IsApiMode ? "APIリクエスト画面で出典と仮値を確認し、採用したリクエストをHTTPファイルへ出力します。URLに合わせてBurp Repeaterの接続先を指定してください。"
+    public string BurpModeDescription => IsProfessional ? "出力先のREADME.txtに沿ってScope設定と作業表を確認してください。診断に使用する通信とロールはBurp側で選びます。"
+        : IsApiMode ? "APIリクエスト画面で出典と仮値を確認し、採用したリクエストをHTTPファイルへ出力します。URLに合わせてBurp Repeaterの接続先を指定してください。"
         : "Burp Suite Community EditionではScopeを自動変更できないため、採用候補を少数のURL正規表現へ集約して手動登録します。案件の許可Originと一致することを確認してから追加してください。";
     public string ApiRequestSummary => $"API文書から生成: {Project.ApiRequests.Count:N0}件（採用 {Project.ApiRequests.Count(x => x.Selected):N0}件）";
     public ApiRequestDraft? SelectedApiRequest
@@ -178,7 +326,7 @@ public sealed class MainViewModel : ObservableObject
 
     private void CopyApiRequest()
     {
-        if (SelectedApiRequest is null) return;
+        if (IsProfessional || SelectedApiRequest is null) return;
         try
         {
             ApiRequestFormatter.EnsureAllowed(SelectedApiRequest.Url, Project.AllowedOrigins);
@@ -190,11 +338,28 @@ public sealed class MainViewModel : ObservableObject
 
     private void RefreshModeProperties()
     {
-        foreach (var name in new[] { nameof(IsApiMode), nameof(ProjectModeIndex), nameof(ApiProviderIndex), nameof(ApiDocumentName), nameof(StartActionText),
+        foreach (var name in new[] { nameof(IsApiMode), nameof(IsProfessional), nameof(IsProfessionalWeb), nameof(BurpEditionIndex),
+            nameof(ProjectModeIndex), nameof(ApiProviderIndex), nameof(ApiDocumentName), nameof(StartActionText),
             nameof(RunModeDescription), nameof(BurpExportActionText), nameof(BurpListHeader), nameof(ApiRequestSummary), nameof(SummaryText), nameof(ReviewPageTag), nameof(ReviewNavigationText), nameof(RoleHelpText),
             nameof(ExecutionPageHeader), nameof(ExecutionNavigationText), nameof(ExecutionNextText), nameof(RequestLimitLabel), nameof(BurpPageDescription), nameof(BurpModeDescription) }) RaisePropertyChanged(name);
+        RaiseAiProperties();
         RaisePropertyChanged(nameof(Project));
         SetupMcpCommand.RaiseCanExecuteChanged();
+        StartExplorationCommand.RaiseCanExecuteChanged();
+        RetrySelectedRunCommand.RaiseCanExecuteChanged();
+        CheckEnvironmentCommand.RaiseCanExecuteChanged();
+        BuildExplorationPackageCommand.RaiseCanExecuteChanged();
+        CopyApiRequestCommand.RaiseCanExecuteChanged();
+    }
+
+    // Keep the edition, mode and current project fixed throughout preparation and I/O.
+    private async Task WhileBusyAsync(Func<Task> operation)
+    {
+        if (IsRunning) return;
+        IsRunning = true;
+        try { await operation(); }
+        catch (Exception ex) { Log($"処理を完了できませんでした: {ex.Message}"); }
+        finally { IsRunning = false; }
     }
     public bool IsRunning
     {
@@ -208,6 +373,7 @@ public sealed class MainViewModel : ObservableObject
             RetrySelectedRunCommand.RaiseCanExecuteChanged();
             StopExplorationCommand.RaiseCanExecuteChanged();
             ResumeExplorationCommand.RaiseCanExecuteChanged();
+            GenerateCandidatesCommand.RaiseCanExecuteChanged();
             ResetCandidateDecisionsCommand.RaiseCanExecuteChanged();
             AdoptVisibleCandidatesCommand.RaiseCanExecuteChanged();
             ExcludeVisibleCandidatesCommand.RaiseCanExecuteChanged();
@@ -215,6 +381,7 @@ public sealed class MainViewModel : ObservableObject
             ExportFindingsCommand.RaiseCanExecuteChanged();
             BackupProjectCommand.RaiseCanExecuteChanged();
             SetupMcpCommand.RaiseCanExecuteChanged();
+            CheckEnvironmentCommand.RaiseCanExecuteChanged();
             BuildExplorationPackageCommand.RaiseCanExecuteChanged();
             CopyApiRequestCommand.RaiseCanExecuteChanged();
         }
@@ -265,7 +432,9 @@ public sealed class MainViewModel : ObservableObject
     public string ConsoleText => string.Join(Environment.NewLine, Logs);
     public string LatestLog => Logs.FirstOrDefault() ?? "案件を設定して探索を開始してください。";
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync() => WhileBusyAsync(LoadInitialProjectAsync);
+
+    private async Task LoadInitialProjectAsync()
     {
         try
         {
@@ -281,6 +450,7 @@ public sealed class MainViewModel : ObservableObject
             }
             var removedStartUrlCache = RemoveStartUrlFromDeferredCache();
             Log(Project.CreatedAt == Project.UpdatedAt ? "新規案件を開始しました。" : "直近の案件を復元しました。");
+            if (UsesClaude) await CheckClaudeAsync();
             if (removedStartUrlCache)
                 Log("開始URLに誤って登録されていた除外キャッシュを削除しました。");
             if (Project.Requests.Count > 0 && !IsApiMode)
@@ -295,6 +465,34 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex) { Log($"案件の復元に失敗しました: {ex.Message}"); }
     }
+
+    public Task ImportFileAsync(string path) => WhileBusyAsync(() => ImportAsync(path));
+
+    public Task ImportBurpIssuesAsync(string path) => WhileBusyAsync(async () =>
+    {
+        var result = await BurpIssueImporter.ReadAsync(path, Project.AllowedOrigins);
+        var known = Project.Findings.Select(item => item.FindingId).ToHashSet(StringComparer.Ordinal);
+        var added = 0;
+        foreach (var finding in result.Findings)
+        {
+            if (!known.Add(finding.FindingId)) continue;
+            Project.Findings.Add(finding);
+            added++;
+        }
+        await SaveAsync();
+        // Excluded issues stay out of the project, but the operator always sees which ones were left out.
+        foreach (var issue in result.Excluded)
+            Log($"Burp所見XML: 許可Origin外のため除外しました: {issue.Host}{issue.Path}  {issue.Name}（issue {issue.SerialNumber}）");
+        var summary = $"Burp所見XML: {result.Findings.Count + result.Excluded.Count}件を読み取り、許可Origin内の{result.Findings.Count}件のうち{added}件を追加しました。" +
+            (result.Excluded.Count > 0 ? $"許可Origin外の{result.Excluded.Count}件は取り込まずに除外しました。" : string.Empty);
+        Log(summary);
+        BurpIssueImportNotice = result.Excluded.Count == 0 ? string.Empty : summary + Environment.NewLine + "除外した所見（ホスト・パス・所見名）:" + Environment.NewLine +
+            string.Join(Environment.NewLine, result.Excluded.Take(MaxNoticeIssues).Select(issue => $"・{issue.Host}{issue.Path}  {issue.Name}")) +
+            (result.Excluded.Count > MaxNoticeIssues ? $"{Environment.NewLine}ほか{result.Excluded.Count - MaxNoticeIssues}件（すべて実行ログに記録しました）" : string.Empty);
+    });
+
+    private const int MaxNoticeIssues = 20;
+    public string BurpIssueImportNotice { get => _burpIssueImportNotice; private set => SetProperty(ref _burpIssueImportNotice, value); }
 
     public async Task<int> ImportAsync(string path)
     {
@@ -395,9 +593,10 @@ public sealed class MainViewModel : ObservableObject
     public async Task ApplyGuidelineSelectionAsync()
     {
         Project.Guidelines ??= new GuidelineSelectionOptions();
-        GenerateCandidates();
+        if (!IsApiMode) GenerateCandidates();
         await SaveAsync();
-        Log("参照ガイドラインの変更を候補選定と案件設定へ反映しました。");
+        Log(IsApiMode ? "次回のAPIリクエスト生成に、選択したガイドラインを使用します。"
+            : "参照ガイドラインの変更を候補選定と案件設定へ反映しました。");
     }
 
     private async Task ResetCandidateDecisionsAsync()
@@ -427,6 +626,7 @@ public sealed class MainViewModel : ObservableObject
             ResetBurpHandoff();
             _currentRunDirectory = null;
             InterventionText = string.Empty;
+            BurpIssueImportNotice = string.Empty;
             SelectedCandidate = null;
             SelectedFinding = null;
             Logs.Clear();
@@ -462,6 +662,7 @@ public sealed class MainViewModel : ObservableObject
             ResetBurpHandoff();
             _currentRunDirectory = null;
             InterventionText = string.Empty;
+            BurpIssueImportNotice = string.Empty;
             SelectedCandidate = null;
             SelectedFinding = null;
             Logs.Clear();
@@ -574,7 +775,7 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task RetrySelectedRunAsync()
     {
-        if (SelectedRun is null) return;
+        if (SelectedRun is null || (IsProfessional && SelectedRun.Mode != InputMode.ApiDocument)) return;
         if (SelectedRun.Mode == InputMode.ApiDocument)
         {
             try
@@ -596,6 +797,7 @@ public sealed class MainViewModel : ObservableObject
             catch (Exception ex) { Log($"API実行の入力を復元できませんでした: {ex.Message}"); return; }
         }
         else { Project.Mode = InputMode.WebExploration; RefreshModeProperties(); }
+        ResetBurpHandoff();
         Log($"過去実行 {SelectedRun.StartedAtDisplay} を参考に、現在の許可範囲と上限で新しい実行を開始します。");
         await StartExplorationAsync();
     }
@@ -605,6 +807,7 @@ public sealed class MainViewModel : ObservableObject
         project.ApiDocument ??= new ApiDocumentSettings();
         project.ApiRequests ??= [];
         project.Guidelines ??= new GuidelineSelectionOptions();
+        project.Ai ??= new AiModelSettings();
         project.Requests ??= [];
         project.Candidates ??= [];
         project.Findings ??= [];
@@ -619,10 +822,14 @@ public sealed class MainViewModel : ObservableObject
         var roles = Project.Roles.Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (!roles.Contains("未認証", StringComparer.OrdinalIgnoreCase)) roles.Insert(0, "未認証");
-        RoleOptions.Clear();
-        foreach (var role in roles) RoleOptions.Add(role);
-        if (string.IsNullOrWhiteSpace(Project.ActiveRole) || !roles.Contains(Project.ActiveRole, StringComparer.OrdinalIgnoreCase))
-            Project.ActiveRole = roles[0];
+        // Clearing the list makes the bound role list write null back to ActiveRole, so keep the choice first.
+        var active = Project.ActiveRole;
+        if (!RoleOptions.SequenceEqual(roles))
+        {
+            RoleOptions.Clear();
+            foreach (var role in roles) RoleOptions.Add(role);
+        }
+        Project.ActiveRole = roles.FirstOrDefault(role => string.Equals(role, active, StringComparison.OrdinalIgnoreCase)) ?? roles[0];
         RaisePropertyChanged(nameof(Project));
     }
 
@@ -642,19 +849,23 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task CheckEnvironmentAsync()
     {
+        if (IsProfessionalWeb) return;
         if (IsApiMode)
         {
             var provider = Project.ApiDocument.Provider;
             var executable = ApiDocumentAiRunner.FindExecutable(provider);
+            if (provider == DocumentAiProvider.Claude) { await CheckClaudeAsync(); return; }
             Log(executable is null ? $"[要設定] {provider} CLIをインストールしてログインしてください。" : $"[OK] {provider} CLI: {executable}。ログイン状態は生成時に確認します。");
             return;
         }
         Log("環境チェックを開始します。");
         foreach (var item in await _environment.CheckAsync()) Log($"[{(item.Available ? "OK" : "要設定")}] {item.Name}: {item.Detail}");
+        if (UsesClaude) await CheckClaudeAsync();
     }
 
     private async Task SetupMcpAsync()
     {
+        if (IsProfessional || IsApiMode) return;
         Log("CodexへのMCP登録を開始します。");
         var result = await _mcpSetup.ConfigureAsync();
         foreach (var message in result.Messages) Log(message);
@@ -663,6 +874,7 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task BuildExplorationPackageAsync()
     {
+        if (IsProfessionalWeb) return;
         if (IsApiMode)
         {
             try { var directory = await _apiDocuments.BuildAsync(Project); await SaveAsync(); await RefreshRunHistoryAsync(); await RefreshDataSummaryAsync(); Log($"API生成パッケージを準備しました: {directory}"); }
@@ -680,9 +892,9 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task StartApiDocumentAsync()
     {
-        IsRunning = true;
         _currentRunDirectory = null;
         _runCancellation = new CancellationTokenSource();
+        StopExplorationCommand.RaiseCanExecuteChanged();
         try
         {
             UpdateRoleOptions();
@@ -694,7 +906,8 @@ public sealed class MainViewModel : ObservableObject
             await _store.SaveAsync(Project);
             RefreshSummary();
             SetRunProgress("APIリクエスト生成", 35, $"{Project.ApiDocument.Provider}が文書のAPI定義を読み取っています。");
-            var result = await _apiRunner.RunAsync(_currentRunDirectory, Project.ApiDocument.Provider, new Progress<string>(Log), _runCancellation.Token);
+            var result = await _apiRunner.RunAsync(_currentRunDirectory, Project.ApiDocument.Provider, new Progress<string>(Log), _runCancellation.Token,
+                Project.Ai.RequestEstimationModel, Project.Ai.RequestEstimationEffort);
             if (result.Cancelled) throw new OperationCanceledException();
             if (result.ExitCode != 0 || !File.Exists(result.ResultPath))
                 throw new InvalidDataException("AIがリクエスト生成を完了できませんでした。実行履歴のAPI実行ログを確認してください。");
@@ -732,9 +945,9 @@ public sealed class MainViewModel : ObservableObject
         }
         finally
         {
-            IsRunning = false;
             _runCancellation.Dispose();
             _runCancellation = null;
+            StopExplorationCommand.RaiseCanExecuteChanged();
             RefreshSummary();
             try { await _store.SaveAsync(Project); await RefreshRunHistoryAsync(); await RefreshDataSummaryAsync(); }
             catch (Exception ex) { Log($"API実行の保存・履歴更新に失敗しました: {ex.Message}"); }
@@ -754,30 +967,37 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task StartExplorationAsync()
     {
+        if (IsProfessionalWeb) return;
         if (IsApiMode) { await StartApiDocumentAsync(); return; }
         UpdateRoleOptions();
         SetRunProgress("環境確認", 2, "MCPと実行環境を確認しています。");
         Log($"探索対象ロール: {Project.ActiveRole}");
+        var useClaude = Project.Ai.ExplorationProvider == DocumentAiProvider.Claude;
+        var claudeModel = ClaudeModelCatalog.Normalize(Project.Ai.ExplorationModel);
+        var aiName = ExplorationAiName;
+        Log(useClaude ? $"AI確認にはClaude（{ClaudeModelCatalog.Describe(claudeModel, Project.Ai.ExplorationEffort)}）を使います。" : "AI確認にはCodexを使います。");
         Log("MCP設定を確認しています。");
-        var setup = await _mcpSetup.ConfigureAsync();
-        foreach (var message in setup.Messages) Log(message);
-        if (!setup.Success)
+        bool SetupSucceeded(McpSetupResult setup)
         {
+            foreach (var message in setup.Messages) Log(message);
+            if (setup.Success) return true;
             Project.Status = ProjectStatus.Failed;
             SetRunProgress("開始失敗", 0, "MCP設定を準備できませんでした。実行ログを確認してください。");
             RefreshSummary();
             Log("MCP設定を準備できないため探索を開始しませんでした。");
-            return;
+            return false;
         }
+        if (!useClaude && !SetupSucceeded(await _mcpSetup.ConfigureAsync())) return;
 
         var path = await BuildPackageAsync();
         if (path is null) return;
+        if (useClaude && !SetupSucceeded(await _mcpSetup.WriteClaudeConfigAsync(path))) return;
 
         _currentRunDirectory = path;
         InterventionText = string.Empty;
         _runCancellation = new CancellationTokenSource();
         if (Project.MaxMinutes > 0) _runCancellation.CancelAfter(TimeSpan.FromMinutes(Project.MaxMinutes));
-        IsRunning = true;
+        StopExplorationCommand.RaiseCanExecuteChanged();
         Project.Status = ProjectStatus.Crawling;
         SetRunProgress("高速クロール", 10, "開始URLから同一Originのリンクを巡回しています。");
         RefreshSummary();
@@ -804,12 +1024,12 @@ public sealed class MainViewModel : ObservableObject
             {
                 Project.Status = ProjectStatus.Failed;
                 SetRunProgress("接続失敗", 0, "Burp Proxyへ接続できませんでした。");
-                Log("Burp Proxy (127.0.0.1:8080) に接続できないため探索を開始できませんでした。Burp Suiteを起動し、Proxy > Proxy settings の Listener が有効であることを確認してから再実行してください。");
+                Log($"Burp Proxy ({BurpEndpoints.Proxy}) に接続できないため探索を開始できませんでした。Burp Suiteを起動し、Proxy > Proxy settings の Listener が有効であることを確認してから再実行してください。");
                 RefreshSummary();
                 return;
             }
             if (crawl.ExitCode != 0)
-                Log($"高速クローラが再試行後も終了コード {crawl.ExitCode} で停止しました。取得済みデータを整理し、Codex探索へフォールバックします。");
+                Log($"高速クローラが再試行後も終了コード {crawl.ExitCode} で停止しました。取得済みデータを整理し、{aiName}探索へフォールバックします。");
             else
                 Log("高速GETクロールが完了しました。アプリ側でAI対象を分類します。");
             if (!crawl.ProxyUnavailable)
@@ -821,7 +1041,7 @@ public sealed class MainViewModel : ObservableObject
                     Log($"AI入力の上限により{aiInput.TruncatedPatternCount:N0}パターンを省略しました。全件の証跡は実行フォルダーに保持しています。");
                 if (!aiInput.RequiresAi && crawl.ExitCode == 0)
                 {
-                    Log("AIで確認すべき動的パターンがないため、Codex探索を起動せず完了します。");
+                    Log($"AIで確認すべき動的パターンがないため、{aiName}探索を起動せず完了します。");
                     var fastObservations = Path.Combine(path, "fast-observed-requests.jsonl");
                     if (File.Exists(fastObservations) && new FileInfo(fastObservations).Length > 0)
                         await ImportAsync(fastObservations);
@@ -831,20 +1051,24 @@ public sealed class MainViewModel : ObservableObject
                     return;
                 }
                 Log(crawl.ExitCode == 0
-                    ? "動的な代表パターンだけをCodexへ渡して機能確認を開始します。"
-                    : "高速クロールの部分データをCodexへ渡し、代表パターンの確認を継続します。");
-                SetRunProgress("Codex確認", 65, $"{aiInput.RequestPatternCount:N0}件の要求パターンと{aiInput.FormPatternCount:N0}件のフォームを確認しています。");
+                    ? $"動的な代表パターンだけを{aiName}へ渡して機能確認を開始します。"
+                    : $"高速クロールの部分データを{aiName}へ渡し、代表パターンの確認を継続します。");
+                SetRunProgress($"{aiName}確認", 65, $"{aiInput.RequestPatternCount:N0}件の要求パターンと{aiInput.FormPatternCount:N0}件のフォームを確認しています。");
             }
 
-            var result = await _runner.RunAsync(path, progress, OnInterventionDetected, _runCancellation.Token);
+            var result = useClaude
+                ? await _claudeRunner.RunAsync(path, claudeModel, progress, OnInterventionDetected, _runCancellation.Token, Project.Ai.ExplorationEffort)
+                : await _runner.RunAsync(path, progress, OnInterventionDetected, _runCancellation.Token);
             if (!result.Cancelled && result.ExitCode == 0 && await IsTransportFailureAsync(result.ResultPath))
             {
                 Log("Playwright MCPの切断を検出しました。新しいMCPプロセスで探索を1回だけ自動再開します。");
-                SetRunProgress("Codex再接続", 70, "Playwright MCPを新しいプロセスで1回だけ再開しています。");
+                SetRunProgress($"{aiName}再接続", 70, "Playwright MCPを新しいプロセスで1回だけ再開しています。");
                 await File.AppendAllTextAsync(Path.Combine(path, "prompt.md"),
                     Environment.NewLine + "前回のPlaywright MCP接続が切断されたため、新しいMCPセッションでの再開です。ai-input.jsonと既存のexploration-summary.jsonを読み、未確認の代表パターンから続行し、最終結果ファイルを置き換えてください。" + Environment.NewLine,
                     _runCancellation.Token);
-                result = await _runner.RunAsync(path, progress, OnInterventionDetected, _runCancellation.Token);
+                result = useClaude
+                ? await _claudeRunner.RunAsync(path, claudeModel, progress, OnInterventionDetected, _runCancellation.Token, Project.Ai.ExplorationEffort)
+                : await _runner.RunAsync(path, progress, OnInterventionDetected, _runCancellation.Token);
             }
             if (result.Cancelled)
             {
@@ -891,7 +1115,7 @@ public sealed class MainViewModel : ObservableObject
                 else if (partialResult)
                 {
                     Project.Status = ProjectStatus.Failed;
-                    Log("Codexが探索を技術エラーとして終了しました。探索結果の説明を確認してください。");
+                    Log($"{aiName}が探索を技術エラーとして終了しました。探索結果の説明を確認してください。");
                 }
                 else if (observationFiles.Length == 0)
                 {
@@ -910,9 +1134,9 @@ public sealed class MainViewModel : ObservableObject
         }
         finally
         {
-            IsRunning = false;
             _runCancellation?.Dispose();
             _runCancellation = null;
+            StopExplorationCommand.RaiseCanExecuteChanged();
             ResumeExplorationCommand.RaiseCanExecuteChanged();
             RefreshSummary();
             await _store.SaveAsync(Project);
@@ -945,19 +1169,20 @@ public sealed class MainViewModel : ObservableObject
         _runCancellation?.Cancel();
         _fastCrawler.Stop();
         _runner.Stop();
+        _claudeRunner.Stop();
         _apiRunner.Stop();
     }
 
     private void ResumeExploration()
     {
-        if (_currentRunDirectory is null) return;
+        if (IsProfessional || _currentRunDirectory is null) return;
         CodexExplorationRunner.Resume(_currentRunDirectory);
         Project.Status = ProjectStatus.Crawling;
         SetRunProgress("探索再開", Math.Max(65, RunProgress), $"{Project.ActiveRole}として同じブラウザセッションで探索を再開しています。");
         InterventionText = string.Empty;
         ResumeExplorationCommand.RaiseCanExecuteChanged();
         RefreshSummary();
-        Log("手動操作の完了をCodexへ通知しました。探索を再開します。");
+        Log($"手動操作の完了を{ExplorationAiName}へ通知しました。探索を再開します。");
     }
 
     private void OnInterventionDetected(string detail)
@@ -986,14 +1211,14 @@ public sealed class MainViewModel : ObservableObject
                     if (existing is not null) Project.Findings.Remove(existing);
                     Project.Findings.Add(finding);
                 }
-                Log($"Codex所見を{imported.Count:N0}件取り込みました。深刻度・根拠・制約を確認してください。");
+                Log($"{ExplorationAiName}の所見を{imported.Count:N0}件取り込みました。深刻度・根拠・制約を確認してください。");
                 RefreshSummary();
             }
             else if (result.RootElement.TryGetProperty("findings", out _))
-                Log("Codex結果に取り込み可能な診断所見はありませんでした。");
+                Log($"{ExplorationAiName}の結果に取り込み可能な診断所見はありませんでした。");
             return result.RootElement.TryGetProperty("status", out var status) ? status.GetString() : null;
         }
-        catch { Log($"Codex結果ファイル: {resultPath}"); return null; }
+        catch { Log($"AI結果ファイル: {resultPath}"); return null; }
     }
 
     private static async Task<bool> IsTransportFailureAsync(string resultPath)
@@ -1064,11 +1289,62 @@ public sealed class MainViewModel : ObservableObject
             try { ApiDocumentService.Validate(Project); return true; }
             catch (InvalidDataException) { return false; }
         }
+        if (IsProfessionalWeb) return !string.IsNullOrWhiteSpace(Project.AllowedOrigins);
         return Uri.TryCreate(Project.StartUrl, UriKind.Absolute, out var start) && start.Scheme is "http" or "https" &&
             !string.IsNullOrWhiteSpace(Project.AllowedOrigins);
     }
 
-    private void GenerateCandidates()
+    private async Task RegenerateCandidatesAsync()
+    {
+        GenerateCandidates();
+        if (IsApiMode || Project.Ai.GuidelineAssessment != GuidelineAssessmentMode.Claude || Project.Candidates.Count == 0) return;
+        await AssessGuidelinesWithClaudeAsync();
+    }
+
+    // Claude refines the rule-based candidates. Cached and explicit reviewer decisions keep their selection,
+    // and Professional handoff selection stays manual.
+    private async Task AssessGuidelinesWithClaudeAsync()
+    {
+        var model = ClaudeModelCatalog.Normalize(Project.Ai.GuidelineModel);
+        var locked = Project.AdoptedCandidatePatterns.Concat(Project.DeferredCandidatePatterns).Concat(Project.ExplicitlyReviewedCandidatePatterns)
+            .Select(NormalizeCandidatePattern).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var professional = IsProfessionalWeb;
+        _runCancellation = new CancellationTokenSource();
+        if (Project.MaxMinutes > 0) _runCancellation.CancelAfter(TimeSpan.FromMinutes(Project.MaxMinutes));
+        StopExplorationCommand.RaiseCanExecuteChanged();
+        SetRunProgress("ガイドライン適合推定", 20, $"Claude（{model}）が{Project.Candidates.Count:N0}件の候補を推定しています。");
+        try
+        {
+            var applied = await _guidelineAssessor.AssessAsync(Project, Project.Candidates.ToArray(), model,
+                candidate => !professional && !locked.Contains(NormalizeCandidatePattern(candidate.Pattern)),
+                new Progress<string>(Log), _runCancellation.Token, Project.Ai.GuidelineEffort);
+            SetRunProgress("完了", 100, $"Claudeが{applied:N0}件の候補を推定しました。");
+            Log($"Claude（{model}）が{applied:N0}件の候補についてガイドライン適合を推定しました。採用・除外キャッシュと確認済みの候補は採否を変えていません。");
+        }
+        catch (OperationCanceledException)
+        {
+            SetRunProgress("停止", RunProgress, "ガイドライン適合推定を停止しました。ルールによる分類を表示しています。");
+            Log("Claudeによるガイドライン適合推定を停止しました。");
+        }
+        catch (Exception ex)
+        {
+            SetRunProgress("推定失敗", RunProgress, ex.Message);
+            Log($"Claudeによるガイドライン適合推定に失敗しました。ルールによる分類を表示しています: {ex.Message}");
+            await CheckClaudeAsync();
+        }
+        finally
+        {
+            _runCancellation.Dispose();
+            _runCancellation = null;
+            StopExplorationCommand.RaiseCanExecuteChanged();
+            Project.Status = Project.Candidates.Count > 0 ? ProjectStatus.ReviewReady : ProjectStatus.Ready;
+            RefreshFilteredCandidates();
+            RefreshSummary();
+            await SaveAiSettingsAsync();
+        }
+    }
+
+    private void GenerateCandidates(bool restoreSelectionFromCache = false)
     {
         Project.Status = ProjectStatus.Organizing;
         var previousDecisions = Project.Candidates
@@ -1084,10 +1360,11 @@ public sealed class MainViewModel : ObservableObject
         {
             var key = NormalizeCandidatePattern(candidate.Pattern);
             var explicitlyDeferred = deferred.Contains(key);
-            if (previousDecisions.TryGetValue(key, out var previousSelected)) candidate.Selected = previousSelected;
+            if (IsProfessionalWeb) candidate.Selected = adopted.Contains(key);
+            else if (!restoreSelectionFromCache && previousDecisions.TryGetValue(key, out var previousSelected)) candidate.Selected = previousSelected;
             else if (adopted.Contains(key)) candidate.Selected = true;
             else if (explicitlyDeferred) candidate.Selected = false;
-            candidate.Decision = candidate.Selected ? "候補" : explicitlyDeferred ? "除外キャッシュ" : "除外候補";
+            candidate.Decision = candidate.Selected ? "候補" : explicitlyDeferred ? "除外キャッシュ" : IsProfessionalWeb ? "未採用" : "除外候補";
             Project.Candidates.Add(candidate);
         }
         RefreshFilteredCandidates();
@@ -1097,6 +1374,20 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task ExportBurpScopeAsync()
     {
+        if (IsProfessionalWeb)
+        {
+            try
+            {
+                var export = await _professionalExport.ExportAsync(Project);
+                await _store.SaveAsync(Project);
+                LastBurpExportDirectory = export.Directory;
+                BurpHandoffStatus = $"採用した{export.SelectedCount:N0}件のScope設定と作業表を出力しました。出力先のREADME.txtで読込手順を確認してください。";
+                Log($"Professional用ファイルを出力しました: {export.Directory}");
+                await RefreshDataSummaryAsync();
+            }
+            catch (Exception ex) { BurpHandoffStatus = $"Professional用ファイルの出力に失敗しました: {ex.Message}"; Log(BurpHandoffStatus); }
+            return;
+        }
         if (IsApiMode)
         {
             try
@@ -1106,11 +1397,13 @@ public sealed class MainViewModel : ObservableObject
                 BurpScopeRegexes.Clear();
                 CopyNextBurpRegexCommand.RaiseCanExecuteChanged();
                 LastBurpExportDirectory = export.Directory;
-                BurpHandoffStatus = $"採用{export.RequestCount:N0}件のHTTPリクエストを出力しました。requests内の.httpをBurp Repeaterへ貼り付け、URLに合わせてTLS・Host・Portを設定してください。";
+                BurpHandoffStatus = IsProfessional
+                    ? $"採用{export.RequestCount:N0}件のHTTPファイル、Scope設定、作業表を出力しました。README.txtの手順に沿ってBurpで読み込んでください。"
+                    : $"採用{export.RequestCount:N0}件のHTTPリクエストを出力しました。requests内の.httpをBurp Repeaterへ貼り付け、URLに合わせてTLS・Host・Portを設定してください。";
                 Log($"APIリクエストを出力しました: {export.Directory}");
                 await RefreshDataSummaryAsync();
             }
-            catch (Exception ex) { Log($"APIリクエストの出力に失敗しました: {ex.Message}"); }
+            catch (Exception ex) { BurpHandoffStatus = $"APIリクエストの出力に失敗しました: {ex.Message}"; Log(BurpHandoffStatus); }
             return;
         }
         try
@@ -1155,10 +1448,11 @@ public sealed class MainViewModel : ObservableObject
     {
         SelectedApiRequest = null;
         BurpScopeRegexes.Clear();
-        LastBurpExportDirectory = _dataManagement.FindLatestBurpExportDirectory(Project.Id, Project.Mode);
+        LastBurpExportDirectory = _dataManagement.FindLatestBurpExportDirectory(Project.Id, Project.Mode, Project.BurpEdition);
         SelectedBurpScopeRegex = null;
         _nextBurpRegexIndex = 0;
-        BurpHandoffStatus = IsApiMode ? "APIリクエスト画面で下書きを確認・採用してから［HTTPリクエストを出力］を押してください。" : "Burp Scope出力を生成すると、登録用の正規表現をここで案内します。";
+        BurpHandoffStatus = IsProfessional ? "引き渡す項目を採用してから［Professional用ファイルを出力］を押してください。"
+            : IsApiMode ? "APIリクエスト画面で下書きを確認・採用してから［HTTPリクエストを出力］を押してください。" : "Burp Scope出力を生成すると、登録用の正規表現をここで案内します。";
         CopyNextBurpRegexCommand.RaiseCanExecuteChanged();
     }
 
@@ -1171,6 +1465,8 @@ public sealed class MainViewModel : ObservableObject
             Log($"JSON: {result.JsonPath}");
             Log($"HTML: {result.HtmlPath}");
             Log($"候補作業表: {result.CandidateChecklistPath}");
+            if (result.ApiRequestChecklistPath is not null)
+                Log($"採用したAPIリクエスト{result.ApiRequestCount:N0}件の一覧: {result.ApiRequestChecklistPath}");
             await RefreshDataSummaryAsync();
         }
         catch (Exception ex) { Log($"案件レポートの出力に失敗しました: {ex.Message}"); }

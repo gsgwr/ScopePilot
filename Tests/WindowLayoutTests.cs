@@ -93,6 +93,7 @@ public sealed class WindowLayoutTests
                 }
                 }
                 }
+                CheckProfessionalWorkflow(window, model, workspace, layoutRoot);
                 Assert.Empty(bindingErrors.Errors);
             }
             catch (Exception ex) { failure = ex; }
@@ -107,6 +108,50 @@ public sealed class WindowLayoutTests
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "UI layout check timed out.");
         if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void CheckProfessionalWorkflow(MainWindow window, MainViewModel model, TabControl workspace, FrameworkElement layoutRoot)
+    {
+        string[] VisibleButtonLabels(int page)
+        {
+            workspace.SelectedIndex = page;
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            var size = new Size(1360, 900);
+            layoutRoot.Measure(size);
+            layoutRoot.Arrange(new Rect(size));
+            layoutRoot.UpdateLayout();
+            return Descendants<Button>(workspace).Where(button =>
+            {
+                // The window is never shown. Check the controls and their containers without relying on IsVisible.
+                for (DependencyObject? element = button; element is not null && element != workspace; element = VisualTreeHelper.GetParent(element))
+                    if (element is UIElement { Visibility: not Visibility.Visible }) return false;
+                return true;
+            }).Select(button => button.Content as string ?? string.Empty).ToArray();
+        }
+
+        model.BurpEditionIndex = (int)BurpEdition.Professional;
+        model.ProjectModeIndex = (int)InputMode.WebExploration;
+        var web = VisibleButtonLabels(1);
+        Assert.Contains("通信ファイルを取り込む", web);
+        Assert.DoesNotContain("探索を開始", web);
+        Assert.DoesNotContain("環境チェック", web);
+        Assert.DoesNotContain("MCP接続を設定", web);
+        var handoff = VisibleButtonLabels(6);
+        Assert.Contains(model.BurpExportActionText, handoff);
+        Assert.Contains("候補レビューへ戻る", handoff);
+        Assert.DoesNotContain("次をコピー", handoff);
+        Assert.DoesNotContain("APIリクエストを確認 →", handoff);
+
+        model.ProjectModeIndex = (int)InputMode.ApiDocument;
+        var api = VisibleButtonLabels(1);
+        Assert.Contains("APIリクエストを生成", api);
+        Assert.Contains("環境チェック", api);
+        Assert.DoesNotContain("通信ファイルを取り込む", api);
+        Assert.DoesNotContain("MCP接続を設定", api);
+        Assert.DoesNotContain("選択したHTTPをコピー", VisibleButtonLabels(8));
+        var apiHandoff = VisibleButtonLabels(6);
+        Assert.Contains("APIリクエストを確認 →", apiHandoff);
+        Assert.DoesNotContain("候補レビューへ戻る", apiHandoff);
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject

@@ -79,15 +79,22 @@ public partial class MainWindow : Window
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) =>
         Dispatcher.BeginInvoke(() => ThemeService.Apply(this));
 
+    private async void ImportBurpIssues_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.IsRunning || !_viewModel.IsProfessional) return;
+        var dialog = new OpenFileDialog { Title = "Burp所見XMLを取り込む", Filter = "Burp所見XML (*.xml)|*.xml" };
+        if (dialog.ShowDialog(this) == true) await _viewModel.ImportBurpIssuesAsync(dialog.FileName);
+    }
+
     private async void Import_Click(object sender, RoutedEventArgs e)
     {
         if (_viewModel.IsRunning) return;
         var dialog = new OpenFileDialog
         {
-            Title = "クローリング結果を取り込む",
-            Filter = "対応ファイル (*.har;*.jsonl;*.txt)|*.har;*.jsonl;*.txt|HAR (*.har)|*.har|JSON Lines (*.jsonl)|*.jsonl|URL一覧 (*.txt)|*.txt"
+            Title = "通信ファイルを取り込む",
+            Filter = "対応ファイル (*.xml;*.har;*.jsonl;*.txt)|*.xml;*.har;*.jsonl;*.txt|Burp Save items XML (*.xml)|*.xml|HAR (*.har)|*.har|JSON Lines (*.jsonl)|*.jsonl|URL一覧 (*.txt)|*.txt"
         };
-        if (dialog.ShowDialog(this) == true) await _viewModel.ImportAsync(dialog.FileName);
+        if (dialog.ShowDialog(this) == true) await _viewModel.ImportFileAsync(dialog.FileName);
     }
 
     private async void ReadApiDocument_Click(object sender, RoutedEventArgs e)
@@ -112,7 +119,7 @@ public partial class MainWindow : Window
 
     private void CandidateUrl_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string value } ||
+        if (_viewModel.IsProfessional || sender is not Button { Tag: string value } ||
             !Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
             uri.Scheme is not ("http" or "https")) return;
 
