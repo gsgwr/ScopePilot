@@ -11,9 +11,10 @@ public sealed class RequestImporter
         return extension switch
         {
             ".har" => await ImportHarAsync(path),
+            ".xml" => await BurpItemImporter.ImportAsync(path),
             ".jsonl" => await ImportJsonLinesAsync(path),
             ".txt" => await ImportUrlListAsync(path),
-            _ => throw new InvalidOperationException("対応形式は HAR、JSONL、URL一覧TXTです。")
+            _ => throw new InvalidOperationException("対応形式は BurpのSave items XML、HAR、JSONL、URL一覧TXTです。")
         };
     }
 
