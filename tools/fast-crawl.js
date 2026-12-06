@@ -2,6 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('./playwright-runtime/node_modules/playwright');
 
+// ScopePilot passes the configured Burp listener; the default matches Burp's standard proxy.
+const burpProxy = process.env.SCOPEPILOT_BURP_PROXY || 'http://127.0.0.1:8080';
 const runDirectory = process.argv[2];
 if (!runDirectory) throw new Error('run directory is required');
 const engagement = JSON.parse(fs.readFileSync(path.join(runDirectory, 'engagement.json'), 'utf8'));
@@ -26,7 +28,7 @@ const nonPageExtension = /\.(?:avif|bmp|css|csv|docx?|eot|gif|ico|jpe?g|js|json|
 let browser;
 async function main() {
 try {
-  browser = await chromium.launch({ channel: 'msedge', headless: true, proxy: { server: 'http://127.0.0.1:8080' } });
+  browser = await chromium.launch({ channel: 'msedge', headless: true, proxy: { server: burpProxy } });
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   await context.route('**/*', async route => {
     const request = route.request();
@@ -99,7 +101,7 @@ try {
       process.stdout.write(`SKIP ${url} ${reason.split('\n')[0]}\n`);
       if (pages.length === 0 && isProxyFailure(reason)) {
         failureCode = 'proxy-unavailable';
-        process.stdout.write('ERROR Burp Proxy 127.0.0.1:8080 に接続できないため、開始URLを取得できません。\n');
+        process.stdout.write(`ERROR Burp Proxy ${burpProxy} に接続できないため、開始URLを取得できません。\n`);
         break;
       }
     }
