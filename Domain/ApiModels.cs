@@ -29,12 +29,25 @@ public sealed class ApiRequestDraft : ObservableObject
     public string OperationId { get; set; } = string.Empty;
     public string Summary { get; set; } = string.Empty;
     public string SourceReference { get; set; } = string.Empty;
+    public string SourceExcerpt { get; set; } = string.Empty;
+    public string[] GuidelineReferences { get; set; } = [];
     public string Role { get; set; } = "未認証";
     public string[] UnresolvedValues { get; set; } = [];
     public string[] Notes { get; set; } = [];
     public string SourceRunDirectory { get; set; } = string.Empty;
-    [JsonIgnore] public string ReviewNotes => string.Join(Environment.NewLine,
-        new[] { $"出典: {SourceReference}" }.Concat(UnresolvedValues.Select(x => "要補完: " + x)).Concat(Notes));
+    [JsonIgnore] public string ReviewNotes
+    {
+        get
+        {
+            var lines = new List<string>();
+            if (!string.IsNullOrWhiteSpace(SourceReference)) lines.Add($"出典: {SourceReference}");
+            if (!string.IsNullOrWhiteSpace(SourceExcerpt)) lines.Add($"仕様書からの抜粋: {SourceExcerpt}");
+            lines.AddRange(GuidelineReferences.Select(reference => $"参照基準: {reference}"));
+            lines.AddRange(UnresolvedValues.Select(value => $"要補完: {value}"));
+            lines.AddRange(Notes);
+            return string.Join(Environment.NewLine, lines);
+        }
+    }
     [JsonIgnore] public string RawRequest
     {
         get
