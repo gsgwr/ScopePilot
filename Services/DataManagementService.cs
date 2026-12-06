@@ -24,18 +24,31 @@ public sealed class DataManagementService
 
     public string RootDirectory => _root;
 
-    public string? FindLatestBurpExportDirectory(Guid projectId, InputMode mode)
+    public string? FindLatestBurpExportDirectory(Guid projectId, InputMode mode, BurpEdition edition = BurpEdition.Community)
     {
         var directory = ProjectDirectory("exports", projectId);
         if (!Directory.Exists(directory)) return null;
-        var marker = mode == InputMode.ApiDocument ? "api-requests.json" : "burp-scope.json";
         try
         {
-            return new DirectoryInfo(directory).EnumerateDirectories()
-                .Where(x => File.Exists(Path.Combine(x.FullName, marker)))
-                .OrderByDescending(x => x.LastWriteTimeUtc).Select(x => x.FullName).FirstOrDefault();
+            return new DirectoryInfo(directory).EnumerateDirectories().OrderByDescending(x => x.LastWriteTimeUtc)
+                .FirstOrDefault(folder => IsCompleteBurpExport(folder, mode, edition))?.FullName;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static bool IsCompleteBurpExport(DirectoryInfo folder, InputMode mode, BurpEdition edition)
+    {
+        bool Has(string file) => File.Exists(Path.Combine(folder.FullName, file));
+        var professional = edition == BurpEdition.Professional;
+        if (!Has("README.txt") || professional != Has(BurpProfessionalExportService.ScopeFileName)) return false;
+        if (mode == InputMode.ApiDocument)
+        {
+            // A damaged Professional export must not appear as an older Community package.
+            if (!professional && folder.Name.StartsWith("pro-api-", StringComparison.OrdinalIgnoreCase)) return false;
+            return Has("api-requests.json") && Has("api-request-checklist.tsv") && Has(Path.Combine("requests", "0001.http"));
+        }
+        return professional ? Has(BurpProfessionalExportService.ChecklistFileName) :
+            Has("burp-scope.json") && Has("burp-scope-regex.txt") && Has("burp-scope-urls.txt");
     }
 
     public Task<ProjectDataSummary> GetSummaryAsync(Guid projectId)

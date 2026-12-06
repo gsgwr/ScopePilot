@@ -77,7 +77,7 @@ public sealed class CoreServicesTests
     {
         using var temp = new TempDirectory();
         var project = new EngagementProject { Name = "test", AllowedOrigins = "https://example.test" };
-        for (var index = 0; index < 21; index++) project.Candidates.Add(Candidate($"https://example.test/api/{index}"));
+        for (var index = 0; index < 21; index++) project.Candidates.Add(Candidate($"https://example.test/api/item-{(char)('a' + index)}"));
         var result = await new BurpScopeExportService(temp.Path).ExportAsync(project);
         Assert.Equal(2, result.CombinedRegexes.Length);
         Assert.True(File.Exists(result.ChecklistPath));
@@ -94,6 +94,80 @@ public sealed class CoreServicesTests
         Assert.Equal(0, result.FindingCount);
         Assert.Contains("採用した診断対象候補", await File.ReadAllTextAsync(result.HtmlPath));
         Assert.True(File.Exists(result.CandidateChecklistPath));
+    }
+
+    [Fact]
+    public async Task Report_ListsAdoptedApiDrafts_WithoutSecrets()
+    {
+        using var temp = new TempDirectory();
+        var project = new EngagementProject { Name = "api", Mode = InputMode.ApiDocument, AllowedOrigins = "https://api.example.test" };
+        project.ApiDocument.BaseUrl = "https://api.example.test/v1";
+        project.ApiRequests.Add(new()
+        {
+            Selected = true, Method = "GET", Url = "https://api.example.test/v1/orders/ORDER_ID?token=s3cr3t-query&page=2",
+            OperationId = "getOrder", Summary = "注文の取得", SourceReference = "#/paths/~1orders~1{id}/get",
+            GuidelineReferences = ["OWASP ASVS 5.0（仕様書「required」） 認証を確認"], Role = "一般ユーザー",
+            HeadersText = "Authorization: Bearer <TOKEN>\nCookie: session=cookie-secret", Body = "{\"password\":\"body-secret\"}",
+            UnresolvedValues = ["Authorization=Bearer <TOKEN>", "orderId=ORDER_ID（仮値）"]
+        });
+        project.ApiRequests.Add(new()
+        {
+            Selected = true, Method = "POST", Url = "https://api.example.test/v1/orders", OperationId = "createOrder",
+            Body = "{\"status\":\"IN_PROGRESS\"}", UnresolvedValues = []
+        });
+        project.ApiRequests.Add(new() { Selected = false, Method = "DELETE", Url = "https://api.example.test/v1/orders/1", OperationId = "deleteOrder" });
+        var result = await new FindingReportService(temp.Path).ExportAsync(project);
+        Assert.Equal(2, result.ApiRequestCount);
+        var json = await File.ReadAllTextAsync(result.JsonPath);
+        var html = await File.ReadAllTextAsync(result.HtmlPath);
+        var tsv = await File.ReadAllLinesAsync(result.ApiRequestChecklistPath!);
+        foreach (var text in new[] { json, html, string.Join('\n', tsv) })
+        {
+            Assert.Contains("getOrder", text);
+            Assert.Contains("createOrder", text);
+            Assert.DoesNotContain("deleteOrder", text);
+            Assert.Contains("token=***", text);
+            Assert.Contains("page=2", text);
+            foreach (var secret in new[] { "s3cr3t-query", "cookie-secret", "body-secret", "Authorization: Bearer" })
+                Assert.DoesNotContain(secret, text);
+        }
+        using var document = JsonDocument.Parse(json);
+        var items = document.RootElement.GetProperty("selectedApiRequests").EnumerateArray().ToArray();
+        Assert.Equal("#/paths/~1orders~1{id}/get", items[0].GetProperty("Source").GetString());
+        Assert.Contains("OWASP ASVS 5.0", items[0].GetProperty("GuidelineReferences")[0].GetString());
+        Assert.True(items[0].GetProperty("UnresolvedRemaining").GetBoolean());
+        var remaining = items[0].GetProperty("RemainingPlaceholders").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Contains("<TOKEN>", remaining);
+        Assert.Contains("ORDER_ID", remaining);
+        // An enum value in the body is not a placeholder unless generation recorded it as one.
+        Assert.False(items[1].GetProperty("UnresolvedRemaining").GetBoolean());
+        Assert.Contains("採用したAPIリクエスト（下書き）", html);
+        Assert.Contains("残っている", html);
+        Assert.Contains("APIベースURL", html);
+        Assert.StartsWith("Method\tURL\tOperationId", tsv[0]);
+        Assert.Equal(3, tsv.Length);
+
+        var web = await new FindingReportService(temp.Path).ExportAsync(new EngagementProject { Name = "web", AllowedOrigins = "https://example.test" });
+        Assert.Null(web.ApiRequestChecklistPath);
+        Assert.DoesNotContain("採用したAPIリクエスト", await File.ReadAllTextAsync(web.HtmlPath));
+    }
+
+    [Fact]
+    public async Task WorkSheets_KeepFormulaLikeTextAsText()
+    {
+        using var temp = new TempDirectory();
+        var project = new EngagementProject { Name = "sheets", StartUrl = "https://example.test", AllowedOrigins = "https://example.test" };
+        var candidate = Candidate("https://example.test/api/items");
+        candidate.Reason = "=1+1";
+        candidate.DiagnosticCaution = "@SUM(A1)";
+        project.Candidates.Add(candidate);
+        var report = await new FindingReportService(temp.Path).ExportAsync(project);
+        var reportRow = File.ReadAllLines(report.CandidateChecklistPath)[1];
+        Assert.Contains("\t'=1+1\t'@SUM(A1)\t", reportRow);
+        var scope = await new BurpScopeExportService(temp.Path).ExportAsync(project);
+        Assert.EndsWith("\t'=1+1\t'@SUM(A1)", File.ReadAllLines(scope.ChecklistPath)[1]);
+        Assert.Equal("ok", TsvCell.Clean("ok"));
+        Assert.Equal("'-1 a b", TsvCell.Clean("-1\ta\nb"));
     }
 
     [Fact]

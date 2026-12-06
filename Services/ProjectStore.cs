@@ -17,7 +17,12 @@ public sealed class ProjectStore
         Converters = { new JsonStringEnumConverter() }
     };
 
-    public string DataDirectory { get; } = Path.Combine(ScopePilotDataPaths.RootDirectory, "projects");
+    public ProjectStore(string? dataDirectory = null)
+    {
+        DataDirectory = dataDirectory ?? Path.Combine(ScopePilotDataPaths.RootDirectory, "projects");
+    }
+
+    public string DataDirectory { get; }
 
     public async Task SaveAsync(EngagementProject project)
     {

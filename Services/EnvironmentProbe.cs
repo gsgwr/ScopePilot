@@ -14,8 +14,10 @@ public sealed class EnvironmentProbe
         var codex = await ProbeAsync("Codex CLI", codexPath, "--version");
         var node = await ProbeAsync("Node.js", nodePath, "--version");
         var npm = await ProbeAsync("npm / npx", npxPath, "--version");
-        var burp = await ProbeTcpAsync("Burp MCP", "127.0.0.1", 9876, "BurpのMCPタブでサーバーを有効化してください");
-        var burpProxy = await ProbeTcpAsync("Burp Proxy", "127.0.0.1", 8080, "BurpのProxy settingsでListenerを有効化してください");
+        var mcp = new Uri(BurpEndpoints.Mcp);
+        var proxy = new Uri(BurpEndpoints.Proxy);
+        var burp = await ProbeTcpAsync("Burp MCP", mcp.Host, mcp.Port, "BurpのMCPタブでサーバーを有効化してください");
+        var burpProxy = await ProbeTcpAsync("Burp Proxy", proxy.Host, proxy.Port, "BurpのProxy settingsでListenerを有効化してください");
         return [codex, node, npm, burp, burpProxy,
             new EnvironmentCheck("Playwright MCP", npm.Available, npm.Available
                 ? $"npxを検出しました: {npxPath}"

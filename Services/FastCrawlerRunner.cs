@@ -29,6 +29,7 @@ public sealed class FastCrawlerRunner
         };
         startInfo.ArgumentList.Add(script);
         startInfo.ArgumentList.Add(runDirectory);
+        startInfo.Environment[BurpEndpoints.ProxyVariable] = BurpEndpoints.Proxy;
 
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("高速クローラを起動できませんでした。");
         _process = process;

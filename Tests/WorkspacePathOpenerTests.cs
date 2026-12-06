@@ -41,24 +41,33 @@ public sealed class WorkspacePathOpenerTests
     }
 
     [Fact]
-    public async Task LatestExportRestoration_IgnoresIncompleteExportsAndOtherModes()
+    public async Task LatestExportRestoration_SeparatesBothModesAndEditionsAndSkipsPartialPackages()
     {
         using var temp = new TempDirectory();
-        var id = Guid.NewGuid();
-        var root = Path.Combine(temp.Path, "exports", id.ToString("N"));
-        var olderApi = Path.Combine(root, "api-old");
-        var newerApi = Path.Combine(root, "api-new");
-        var web = Path.Combine(root, "web");
-        var incomplete = Path.Combine(root, "api-incomplete");
-        foreach (var directory in new[] { olderApi, newerApi, web, incomplete }) Directory.CreateDirectory(directory);
-        await File.WriteAllTextAsync(Path.Combine(olderApi, "api-requests.json"), "{}");
-        await File.WriteAllTextAsync(Path.Combine(newerApi, "api-requests.json"), "{}");
-        await File.WriteAllTextAsync(Path.Combine(web, "burp-scope.json"), "{}");
-        Directory.SetLastWriteTimeUtc(olderApi, DateTime.UtcNow.AddMinutes(-3));
-        Directory.SetLastWriteTimeUtc(newerApi, DateTime.UtcNow.AddMinutes(-2));
+        var project = new EngagementProject { AllowedOrigins = "https://example.test" };
+        project.Candidates.Add(new() { Representative = new() { Url = "https://example.test/catalog" }, Selected = true });
+        project.ApiRequests.Add(new() { Url = "https://example.test/items", Selected = true });
+        var exports = Path.Combine(temp.Path, "exports");
+        var apiExporter = new ApiRequestExportService(exports);
+        var web = await new BurpScopeExportService(exports).ExportAsync(project);
+        var olderApi = await apiExporter.ExportAsync(project);
+        var api = await apiExporter.ExportAsync(project);
+        Directory.SetLastWriteTimeUtc(olderApi.Directory, DateTime.UtcNow.AddHours(-2));
+        project.BurpEdition = BurpEdition.Professional;
+        var proWeb = await new BurpProfessionalExportService(exports).ExportAsync(project);
+        var proApi = await apiExporter.ExportAsync(project);
+        var incompleteApi = await apiExporter.ExportAsync(project);
+        File.Delete(Path.Combine(incompleteApi.Directory, BurpProfessionalExportService.ScopeFileName));
+        var incompleteWeb = await new BurpProfessionalExportService(exports).ExportAsync(project);
+        File.Delete(incompleteWeb.ChecklistPath);
+        // Historic Community Web exports predate the combined regex and checklist.
+        File.Delete(web.CombinedRegexPath);
+        File.Delete(web.ChecklistPath);
         var service = new DataManagementService(temp.Path);
-        Assert.Equal(newerApi, service.FindLatestBurpExportDirectory(id, InputMode.ApiDocument));
-        Assert.Equal(web, service.FindLatestBurpExportDirectory(id, InputMode.WebExploration));
+        Assert.Equal(web.Directory, service.FindLatestBurpExportDirectory(project.Id, InputMode.WebExploration));
+        Assert.Equal(api.Directory, service.FindLatestBurpExportDirectory(project.Id, InputMode.ApiDocument));
+        Assert.Equal(proWeb.Directory, service.FindLatestBurpExportDirectory(project.Id, InputMode.WebExploration, BurpEdition.Professional));
+        Assert.Equal(proApi.Directory, service.FindLatestBurpExportDirectory(project.Id, InputMode.ApiDocument, BurpEdition.Professional));
         Assert.Null(service.FindLatestBurpExportDirectory(Guid.NewGuid(), InputMode.ApiDocument));
     }
 

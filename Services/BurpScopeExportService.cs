@@ -37,8 +37,8 @@ public sealed class BurpScopeExportService
         await File.WriteAllLinesAsync(combinedRegexPath, combinedRegexes, new UTF8Encoding(false));
         await File.WriteAllLinesAsync(urlPath, urls, new UTF8Encoding(false));
         await File.WriteAllLinesAsync(checklistPath,
-            new[] { "Method\tURL\tRole\tCategory\tReason\tDiagnosticCaution" }.Concat(selected.Select(x => string.Join('\t',
-                Clean(x.Representative.Method), Clean(x.Representative.Url), Clean(x.Representative.Role), Clean(x.Category), Clean(x.Reason), Clean(x.DiagnosticCaution)))),
+            new[] { "Method\tURL\tScopeRegex\tGeneralizedSegments\tRole\tCategory\tReason\tDiagnosticCaution" }.Concat(selected.Select(x => string.Join('\t',
+                Clean(x.Representative.Method), Clean(x.Representative.Url), Clean(BuildScopeRegex(x)), Clean(GeneralizedSegments(x)), Clean(x.Representative.Role), Clean(x.Category), Clean(x.Reason), Clean(x.DiagnosticCaution)))),
             new UTF8Encoding(true));
         var manifest = new
         {
@@ -46,7 +46,7 @@ public sealed class BurpScopeExportService
             projectId = project.Id,
             projectName = project.Name,
             allowedOrigins = project.AllowedOrigins.Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-            selectedCandidates = selected.Select(x => new { x.Pattern, x.Category, x.Representative.Url, scopeRegex = BuildScopeRegex(x) }).ToArray(),
+            selectedCandidates = selected.Select(x => new { x.Pattern, x.Category, x.Representative.Url, scopeRegex = BuildScopeRegex(x), generalizedSegments = GeneralizedSegments(x) }).ToArray(),
             deferredCandidatePatterns = project.DeferredCandidatePatterns,
             limitations = new[]
             {
@@ -56,37 +56,22 @@ public sealed class BurpScopeExportService
         };
         await File.WriteAllTextAsync(jsonPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         await File.WriteAllTextAsync(Path.Combine(directory, "README.txt"),
-            "Burp Suite Community Editionへの登録手順\r\n\r\n1. BurpのTarget > Scopeを開きます。\r\n2. Include in scopeのURL欄で、burp-scope-combined-regex.txtの各行をURL regexとして追加します。\r\n3. 対象Originが案件の許可範囲と一致することを確認します。\r\n4. 除外した候補はこのScope出力には含めていません。\r\n\r\nScopePilotのBurp連携タブでは、まとめた正規表現を順番にコピーできます。代表URLはburp-scope-urls.txt、診断作業表はdiagnostic-checklist.tsv、証跡と選定理由はburp-scope.jsonを参照してください。\r\n", new UTF8Encoding(false));
+            "Burp Suite Community Editionへの登録手順\r\n\r\n1. BurpのTarget > Scopeを開きます。\r\n2. Include in scopeのURL欄で、burp-scope-combined-regex.txtの各行をURL regexとして追加します。\r\n3. 対象Originが案件の許可範囲と一致することを確認します。\r\n4. 除外した候補はこのScope出力には含めていません。\r\n5. パスのうち値が入れ替わる区切り（数値、UUID、日付、長い英数字のID、ORDER_ID や <TOKEN> のような仮値）は、その1区切りだけに当たる [^/]+ にしています。同じURL構造の類似URLも範囲に入ります。広げた区切りは diagnostic-checklist.tsv の GeneralizedSegments 列で確認できます。\r\n\r\nScopePilotのBurp連携タブでは、まとめた正規表現を順番にコピーできます。代表URLはburp-scope-urls.txt、診断作業表はdiagnostic-checklist.tsv、証跡と選定理由はburp-scope.jsonを参照してください。\r\n", new UTF8Encoding(false));
         return new(directory, regexPath, combinedRegexPath, urlPath, jsonPath, checklistPath, selected.Length, combinedRegexes);
     }
 
+    // The same segment rule as the Professional scope: segments whose value changes match one segment only.
     private static string BuildScopeRegex(DiagnosticCandidate candidate)
     {
-        var source = candidate.Pattern;
-        var separator = source.IndexOf(' ');
-        if (separator >= 0 && separator + 1 < source.Length) source = source[(separator + 1)..];
-        if (!Uri.TryCreate(candidate.Representative.Url, UriKind.Absolute, out var representative)) return string.Empty;
-        if (!source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !source.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            source = representative.GetLeftPart(UriPartial.Authority) + (source.StartsWith('/') ? source : "/" + source);
-
-        var pathStart = source.IndexOf('/', source.IndexOf("://", StringComparison.Ordinal) + 3);
-        if (pathStart < 0) pathStart = source.Length;
-        var authority = source[..pathStart];
-        var pathAndQuery = source[pathStart..];
-        var queryStart = pathAndQuery.IndexOf('?');
-        var path = queryStart >= 0 ? pathAndQuery[..queryStart] : pathAndQuery;
-        var regex = "^" + RegexEscape(authority) + RegexEscape(path);
-        regex = ReplacePlaceholders(regex);
-        return regex + "(?:\\?.*)?$";
+        if (!Uri.TryCreate(candidate.Representative.Url, UriKind.Absolute, out var representative) ||
+            representative.Scheme is not ("http" or "https")) return string.Empty;
+        var rule = ScopePathPattern.Build(representative);
+        return "^" + System.Text.RegularExpressions.Regex.Escape(representative.GetLeftPart(UriPartial.Authority)) + rule.PathRegex + @"(?:\?.*)?$";
     }
 
-    private static string RegexEscape(string value) => System.Text.RegularExpressions.Regex.Escape(value);
-
-    private static string ReplacePlaceholders(string value) => value
-        .Replace("\\{guid\\}", "[^/?#]+", StringComparison.OrdinalIgnoreCase)
-        .Replace("\\{date\\}", "[^/?#]+", StringComparison.OrdinalIgnoreCase)
-        .Replace("\\{id\\}", "[^/?#]+", StringComparison.OrdinalIgnoreCase)
-        .Replace("\\{value\\}", "[^/?#]+", StringComparison.OrdinalIgnoreCase);
+    private static string GeneralizedSegments(DiagnosticCandidate candidate) =>
+        Uri.TryCreate(candidate.Representative.Url, UriKind.Absolute, out var representative)
+            ? ScopePathPattern.Build(representative).GeneralizedDescription : string.Empty;
 
     private static string[] CombineRegexes(string[] regexes)
     {
@@ -96,5 +81,5 @@ public sealed class BurpScopeExportService
             .ToArray();
     }
 
-    private static string Clean(string value) => value.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+    private static string Clean(string value) => TsvCell.Clean(value);
 }
