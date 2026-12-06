@@ -2,6 +2,8 @@
 
 ScopePilotは、受託Web診断の事前探索と診断対象リクエストの整理を支援するWindowsアプリです。
 
+画面写真付きの操作手順は[ユーザーマニュアル](docs/ScopePilot-user-manual.html)を参照してください。
+
 ## Burp Suite Professionalへのファイル引き渡し
 
 「案件設定」でBurp Suiteのエディションを「Professional」に設定し、案件の許可Originと禁止操作を入力します。エディションは案件ごとに保存され、従来の案件はCommunityで開きます。ProfessionalではScopePilotが対象を整理し、担当者がBurp上で通信を選び、送信・診断を行います。
