@@ -98,7 +98,7 @@ public sealed class CodexExplorationRunner
         File.WriteAllText(signal, DateTimeOffset.Now.ToString("O"));
     }
 
-    private static async Task MonitorInterventionAsync(Process process, string path, IProgress<string> progress,
+    internal static async Task MonitorInterventionAsync(Process process, string path, IProgress<string> progress,
         Action<string> interventionDetected, CancellationToken cancellationToken)
     {
         var reported = false;
@@ -118,7 +118,7 @@ public sealed class CodexExplorationRunner
         }
     }
 
-    private static async Task ReadLinesAsync(StreamReader reader, Action<string> handle, CancellationToken cancellationToken)
+    internal static async Task ReadLinesAsync(StreamReader reader, Action<string> handle, CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -146,12 +146,12 @@ public sealed class CodexExplorationRunner
         catch (JsonException) { progress.Report(line); }
     }
 
-    private static async Task IgnoreCancellation(Task task)
+    internal static async Task IgnoreCancellation(Task task)
     {
         try { await task; } catch (OperationCanceledException) { }
     }
 
-    private static void TryStop(Process process)
+    internal static void TryStop(Process process)
     {
         try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
     }

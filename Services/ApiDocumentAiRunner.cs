@@ -28,7 +28,8 @@ public sealed class ApiDocumentAiRunner
         return known.FirstOrDefault(File.Exists);
     }
 
-    internal static ProcessStartInfo CreateStartInfo(string executable, DocumentAiProvider provider, string runDirectory)
+    internal static ProcessStartInfo CreateStartInfo(string executable, DocumentAiProvider provider, string runDirectory,
+        string? claudeModel = null, string? claudeEffort = null)
     {
         var info = new ProcessStartInfo(executable)
         {
@@ -37,29 +38,30 @@ public sealed class ApiDocumentAiRunner
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false),
             StandardErrorEncoding = new UTF8Encoding(false)
         };
-        var args = provider == DocumentAiProvider.Codex
+        IEnumerable<string> args = provider == DocumentAiProvider.Codex
             ? new[] { "exec", "--json", "--color", "never", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules", "--ephemeral",
                 "--config", "approval_policy=\"never\"", "--config", "features.shell_tool=false", "--config", "features.apply_patch_freeform=false",
                 "--config", "web_search=\"disabled\"", "--skip-git-repo-check", "--cd", runDirectory,
                 "--output-schema", Path.Combine(runDirectory, "result-schema.json"),
                 "--output-last-message", Path.Combine(runDirectory, "api-document-result.json"), "-" }
-            : new[] { "--safe-mode", "-p", "--output-format", "json", "--json-schema", ApiDocumentService.ResultSchema,
-                "--settings", "{\"disableAllHooks\":true}", "--tools", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--no-session-persistence" };
+            : ClaudeCli.StructuredArguments(ApiDocumentService.ResultSchema, ClaudeModelCatalog.Normalize(claudeModel), claudeEffort);
         foreach (var arg in args) info.ArgumentList.Add(arg);
+        if (provider == DocumentAiProvider.Claude) ClaudeCli.ApplyModelEnvironment(info, claudeModel, claudeEffort);
         return info;
     }
 
     public async Task<ApiAiRunResult> RunAsync(string runDirectory, DocumentAiProvider provider,
-        IProgress<string> progress, CancellationToken cancellationToken)
+        IProgress<string> progress, CancellationToken cancellationToken, string? claudeModel = null, string? claudeEffort = null)
     {
         var executable = FindExecutable(provider) ?? throw new FileNotFoundException(
             $"{provider} CLIが見つかりません。{(provider == DocumentAiProvider.Claude ? "Claude Codeのネイティブ版" : "Codex CLI")}をインストールしてログインしてください。");
         var prompt = await File.ReadAllTextAsync(Path.Combine(runDirectory, "prompt.md"), cancellationToken);
         var resultPath = Path.Combine(runDirectory, "api-document-result.json");
-        var info = CreateStartInfo(executable, provider, runDirectory);
+        var info = CreateStartInfo(executable, provider, runDirectory, claudeModel, claudeEffort);
+        var selection = provider == DocumentAiProvider.Claude ? ClaudeModelCatalog.Describe(claudeModel, claudeEffort) : null;
         using var process = Process.Start(info) ?? throw new InvalidOperationException($"{provider} CLIを起動できませんでした。");
         _process = process;
-        progress.Report($"{provider}でAPIドキュメントからリクエストを生成しています (PID {process.Id})。");
+        progress.Report($"{provider}{(selection is null ? string.Empty : $"（{selection}）")}でAPIドキュメントからリクエストを生成しています (PID {process.Id})。");
         // Drain both streams before writing a potentially large document to stdin.
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         var stderrTask = process.StandardError.ReadToEndAsync();
@@ -88,7 +90,7 @@ public sealed class ApiDocumentAiRunner
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
         await File.WriteAllTextAsync(Path.Combine(runDirectory, "api-document-run.log"),
-            $"{provider} exit={process.ExitCode}; cancelled={cancelled}\n{stderr}\n{stdout}", new UTF8Encoding(false));
+            $"{provider} exit={process.ExitCode}; cancelled={cancelled}{(selection is null ? string.Empty : $"; requested={selection}")}\n{stderr}\n{stdout}", new UTF8Encoding(false));
         if (inputError is not null)
             throw new IOException($"{provider} CLIへの入力を完了できませんでした。API実行ログを確認してください。", inputError);
         if (!cancelled && process.ExitCode == 0 && provider == DocumentAiProvider.Claude)

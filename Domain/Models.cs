@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using ScopePilot.Services;
 
 namespace ScopePilot.Domain;
+
+public enum BurpEdition { Community, Professional }
 
 public enum ProjectStatus
 {
@@ -18,6 +21,7 @@ public enum ProjectStatus
 
 public sealed class EngagementProject
 {
+    public BurpEdition BurpEdition { get; set; } = BurpEdition.Community;
     public InputMode Mode { get; set; } = InputMode.WebExploration;
     public ApiDocumentSettings ApiDocument { get; set; } = new();
     public ObservableCollection<ApiRequestDraft> ApiRequests { get; set; } = [];
@@ -33,6 +37,7 @@ public sealed class EngagementProject
     public int MaxMinutes { get; set; } = 30;
     public int MaxRequests { get; set; } = 5000;
     public GuidelineSelectionOptions Guidelines { get; set; } = new();
+    public AiModelSettings Ai { get; set; } = new();
     public ProjectStatus Status { get; set; } = ProjectStatus.Draft;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
@@ -53,6 +58,22 @@ public sealed class GuidelineSelectionOptions
     public bool Aisvs { get; set; } = true;
     public bool CloudNativeTop10 { get; set; } = true;
     public bool Ds221 { get; set; } = true;
+}
+
+public enum GuidelineAssessmentMode { Rules, Claude }
+
+// Which AI runs each step and which Claude model it uses. A model applies only when the
+// step's provider is Claude; Codex and the rule-based selector ignore it.
+public sealed class AiModelSettings
+{
+    public DocumentAiProvider ExplorationProvider { get; set; } = DocumentAiProvider.Codex;
+    public GuidelineAssessmentMode GuidelineAssessment { get; set; } = GuidelineAssessmentMode.Rules;
+    public string RequestEstimationModel { get; set; } = ClaudeModelCatalog.DefaultModel;
+    public string ExplorationModel { get; set; } = ClaudeModelCatalog.DefaultModel;
+    public string GuidelineModel { get; set; } = ClaudeModelCatalog.DefaultModel;
+    public string RequestEstimationEffort { get; set; } = ClaudeModelCatalog.DefaultEffort;
+    public string ExplorationEffort { get; set; } = ClaudeModelCatalog.DefaultEffort;
+    public string GuidelineEffort { get; set; } = ClaudeModelCatalog.DefaultEffort;
 }
 
 public sealed class ObservedRequest

@@ -47,7 +47,9 @@ public sealed class RunHistoryService
         var projectDirectory = Path.Combine(_runsDirectory, projectId.ToString("N"));
         if (!Directory.Exists(projectDirectory)) return [];
         var results = new List<ExplorationRunSummary>();
-        foreach (var directory in new DirectoryInfo(projectDirectory).GetDirectories().OrderByDescending(x => x.LastWriteTimeUtc))
+        // Guideline assessment folders keep Claude logs next to the runs but are not exploration runs.
+        foreach (var directory in new DirectoryInfo(projectDirectory).GetDirectories()
+            .Where(x => !x.Name.StartsWith(ClaudeGuidelineAssessor.DirectoryPrefix, StringComparison.Ordinal)).OrderByDescending(x => x.LastWriteTimeUtc))
         {
             try { results.Add(await ReadAsync(directory)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -132,7 +134,7 @@ public sealed class RunHistoryService
         {
             if (intervention) status = "waiting";
             else if (recovery is not null) status = ReadInt(recovery, "recoveredObservationCount") > 0 ? "partial" : "failed";
-            else if (File.Exists(Path.Combine(directory.FullName, "codex-run.log"))) status = "failed";
+            else if (File.Exists(Path.Combine(directory.FullName, "codex-run.log")) || File.Exists(Path.Combine(directory.FullName, "claude-run.log"))) status = "failed";
             else if (fast is not null) status = ReadString(fast, "status") is "completed" ? "crawled" : "failed";
             else status = "prepared";
         }
