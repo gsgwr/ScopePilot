@@ -20,3 +20,6 @@ engagement.json
 runs/
 projects/
 *.local.json
+
+# Local .NET SDK home used for sandboxed builds.
+.dotnet-home/

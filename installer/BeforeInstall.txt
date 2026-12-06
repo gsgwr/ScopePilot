@@ -8,15 +8,16 @@
 ・Playwright MCPランタイム、Burp MCP用stdioプロキシ
 ・初回セットアップガイド、スタートメニューのショートカット
 
-【別途必要なもの】
-・Node.js 24 LTS、Microsoft Edge、Codex CLIとログイン
-・Burp Suite Community Edition、BurpのMCP Server拡張
+【使用するモードに応じて準備するもの】
+・Professionalの通信取込は保存済みの通信ファイルを使用します。引き渡した設定・作業表はBurp Suite Professionalで使用します。
+・API仕様書から下書きを生成する場合はCodex CLIまたはClaude Code CLIを準備し、ログインしてください。
+・CommunityのWeb探索にはNode.js 24 LTS、Microsoft Edge、Codex CLIとログイン、Burp Suite Community Edition、BurpのMCP Server拡張が必要です。
 これらは自動ダウンロード・自動設定しません。完了画面のガイドに従って準備してください。
 
 【更新する場合】
 実行中の探索を終了し、案件を保存してScopePilotを閉じてください。
 既存の案件は %LOCALAPPDATA%\ScopePilot に保存され、そのまま引き継ぎます。
-ポータブル版から移行する場合は、導入後に「MCP接続を設定」を実行してください。
+ポータブル版から移行してCommunityのWeb探索を使う場合は、導入後に「MCP接続を設定」を実行してください。
 
 【削除する場合】
 Windowsの「設定」→「アプリ」からアンインストールできます。

@@ -9,15 +9,19 @@ ARM64版のアプリ本体と.NETランタイムはARM64ネイティブです。
 1. PCに合う `ScopePilot-0.11.2-win-arm64-Setup.exe` または `ScopePilot-0.11.2-win-x64-Setup.exe` を実行します。利用者ごとの導入で管理者権限は不要です。
 2. セットアップの説明を読み、必要ならデスクトップのショートカットを選択してインストールします。
 3. `%LOCALAPPDATA%\Programs\ScopePilot` に導入され、スタートメニューに登録されます。
-4. 完了画面から「初回セットアップガイド」を開き、外部ソフトとMCPの接続を設定します。
+4. 完了画面から「初回セットアップガイド」を開き、使うエディションと入力モードに応じて準備します。
 
-Node.js、Microsoft Edge、Codex CLI、Burp本体とBurp MCP拡張は別途準備が必要です。インストーラーは自動ダウンロード、ログイン、証明書登録、Codex設定変更を行いません。
+| 利用する機能 | 準備するもの |
+| --- | --- |
+| Professionalの通信取込・出力 | Burpで保存した通信XML、HAR、JSONL、またはURL一覧TXT。ScopePilotでの整理はオフラインで完結し、引き渡し先でBurp Suite Professionalを使用します。 |
+| API仕様書からの生成（両エディション） | Codex CLIまたはClaude Code CLIのいずれかを導入し、ログインします。引き渡し先のBurpでHTTPリクエストを確認して送信します。 |
+| Community EditionでのWeb探索 | Node.js 24以降、Microsoft Edge、Codex CLI、Burp Suite Community Edition、Burp MCP Server拡張を準備します。 |
 
-現在の接続設定では `C:\Program Files\nodejs\node.exe`、`%LOCALAPPDATA%\OpenAI\Codex\bin` 配下の `codex.exe`、`%LOCALAPPDATA%\Programs\BurpSuite\jre\bin\java.exe` を使用します。詳しくは初回セットアップガイドを参照してください。
+Community EditionのWeb探索では `C:\Program Files\nodejs\node.exe`、`%LOCALAPPDATA%\OpenAI\Codex\bin` 配下の `codex.exe`、`%LOCALAPPDATA%\Programs\BurpSuite\jre\bin\java.exe` を使用します。詳しくは初回セットアップガイドを参照してください。
 
 ### 更新・ポータブル版からの移行
 
-探索を終了し案件を保存してアプリを閉じ、新版のSetup.exeを実行します。既存のインストール先と案件を引き継ぎます。ポータブル版から初めて導入した場合は「MCP接続を設定」を実行してください。0.11.2は古い配置先の登録を検出して更新します。異なる配置先のアプリを同時に利用しないでください。
+探索を終了し案件を保存してアプリを閉じ、新版のSetup.exeを実行します。既存のインストール先と案件を引き継ぎます。ポータブル版から移行してCommunityのWeb探索を使う場合は「MCP接続を設定」を実行してください。0.11.2は古い配置先の登録を検出して更新します。異なる配置先のアプリを同時に利用しないでください。
 
 ### アンインストール
 
@@ -25,11 +29,9 @@ Windowsの「設定」→「アプリ」からScopePilotを削除します。案
 
 ## ポータブルZIPの初回起動
 
-1. ZIPをローカルフォルダーへ展開します。ネットワーク共有上やZIP内から直接実行しないでください。
-2. Node.js 24以降、Burp Suite Community Edition、Codex CLIを用意します。
-3. Burp SuiteでProxy Listener `127.0.0.1:8080` とMCP Serverを有効にします。
-4. `ScopePilot.exe` を起動し、「環境チェック」と「MCP接続を設定」を実行します。
-5. Codexを再起動してから探索を開始します。
+1. ZIPをローカルフォルダーへ展開し、`ScopePilot.exe` を起動します。
+2. 「案件設定」でBurpのエディションと入力モードを選び、許可Originを入力します。Professionalでは、保存済みの通信ファイルを取り込むか、API仕様書から下書きを生成します。引き渡しの手順は同梱のREADMEにあります。[README.md](README.md)
+3. CommunityでWeb探索を行う場合は、上表のソフトを用意し、BurpでProxy Listener `127.0.0.1:8080` とMCP Serverを有効にします。「環境チェック」と「MCP接続を設定」を実行し、Codexを再起動して探索を開始します。
 
 Playwright MCPランタイムとBurp MCP用stdioプロキシは配布物へ同梱されます。案件データは `%LOCALAPPDATA%\ScopePilot` に保存されます。
 
