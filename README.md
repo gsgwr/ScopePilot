@@ -2,7 +2,7 @@
 
 ScopePilotは、受託Web診断の事前探索と診断対象リクエストの整理を支援するWindowsアプリです。
 
-画面写真付きの操作手順は[ユーザーマニュアル](docs/ScopePilot-user-manual.html)を参照してください。
+画面写真付きの操作手順は[ユーザーマニュアル](docs/ScopePilot-user-manual.html)を参照してください。APIドキュメントから下書きを作り、Burp Suite Professionalで能動スキャンして結果を戻すまでの通しの手順は[API診断手順書](docs/ScopePilot-api-diagnosis-procedure.html)にまとめています。
 
 ## Burp Suite Professionalへのファイル引き渡し
 
